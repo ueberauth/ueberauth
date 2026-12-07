@@ -125,8 +125,6 @@ defmodule Ueberauth.Strategy.Twitter do
 
   defp access_token_error(message) when is_binary(message), do: error("access_token", message)
 
-  defp access_token_error(other), do: error("access_token", inspect(other))
-
   defp option(conn, key) do
     default = Keyword.get(default_options(), key)
 
