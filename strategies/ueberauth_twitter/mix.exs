@@ -33,7 +33,8 @@ defmodule UeberauthTwitter.Mixfile do
 
       # dev/test dependencies
       {:ex_doc, "~> 0.18", only: :dev},
-      {:credo, ">= 0.0.0", only: [:dev, :test]}
+      {:credo, ">= 0.0.0", only: [:dev, :test]},
+      {:mock, "~> 0.3", only: :test}
     ]
   end
 
