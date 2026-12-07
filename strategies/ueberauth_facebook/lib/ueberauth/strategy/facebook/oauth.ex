@@ -8,6 +8,12 @@ defmodule Ueberauth.Strategy.Facebook.OAuth do
         client_id: System.get_env("FACEBOOK_APP_ID"),
         client_secret: System.get_env("FACEBOOK_APP_SECRET")
 
+  Requests use the Graph API version set for your app in the App Dashboard.
+  To pin a version, put it in the token URL:
+
+      config :ueberauth, Ueberauth.Strategy.Facebook.OAuth,
+        token_url: "/v24.0/oauth/access_token"
+
   """
   use OAuth2.Strategy
 
@@ -15,7 +21,7 @@ defmodule Ueberauth.Strategy.Facebook.OAuth do
     strategy: __MODULE__,
     site: "https://graph.facebook.com",
     authorize_url: "https://www.facebook.com/dialog/oauth",
-    token_url: "/v2.8/oauth/access_token",
+    token_url: "/oauth/access_token",
     token_method: :get
   ]
 

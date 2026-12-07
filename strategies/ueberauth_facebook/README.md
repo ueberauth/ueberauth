@@ -120,6 +120,9 @@ config :ueberauth, Ueberauth,
 
 See [Graph API Reference > User](https://developers.facebook.com/docs/graph-api/reference/user) for full list of fields.
 
+Keep `picture.type(large)` in a custom `profile_fields` list to fill `info.image` with the user's profile picture.
+Without it, `info.image` falls back to a public picture URL, which Facebook now answers with a placeholder.
+
 ## Copyright and License
 
 Copyright (c) 2015 Sean Callan
