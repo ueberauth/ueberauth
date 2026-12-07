@@ -462,6 +462,43 @@ defmodule UeberauthTest do
     assert conn.resp_cookies[@state_cookie].path == "/"
   end
 
+  test "run_request scopes the state cookie to the request path when callback_url is inside it" do
+    conn =
+      conn(:get, "/auth/simple-provider")
+      |> Map.put(:secret_key_base, @secret_key_base)
+      |> Ueberauth.run_request(
+        "simple-provider",
+        {Support.ProviderWithCsrfAttackEnabled,
+         [callback_url: "https://www.example.com/auth/simple-provider/callback"]}
+      )
+
+    assert conn.resp_cookies[@state_cookie].path == "/auth/simple-provider"
+  end
+
+  test "run_request scopes the state cookie when the request options carry no strategy options" do
+    conn =
+      conn(:get, "/auth/simple-provider")
+      |> Map.put(:secret_key_base, @secret_key_base)
+      |> put_private(:ueberauth_request_options,
+        strategy_name: :"simple-provider",
+        request_path: "/auth/simple-provider",
+        callback_path: "/auth/simple-provider/callback"
+      )
+      |> Ueberauth.Strategy.run_request(Support.ProviderWithCsrfAttackEnabled)
+
+    assert conn.resp_cookies[@state_cookie].path == "/auth/simple-provider"
+  end
+
+  test "run_callback keeps an auth that the strategy already assigned" do
+    auth = %Ueberauth.Auth{uid: "preassigned", provider: :preassigned}
+
+    conn =
+      conn(:get, "/auth/preassigned/callback")
+      |> Ueberauth.run_callback("preassigned", {Support.PreassignedAuth, [auth: auth]})
+
+    assert conn.assigns.ueberauth_auth == auth
+  end
+
   test "concurrent flows for different providers keep separate state cookies" do
     request = fn provider ->
       conn(:get, "/auth/#{provider}")

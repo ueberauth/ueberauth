@@ -44,4 +44,33 @@ defmodule Ueberauth.ConfigTest do
     conn = Ueberauth.call(conn(:get, "/auth/test/callback"), routes)
     assert Ueberauth.auth(conn).uid == "test-uid"
   end
+
+  test "routes/1 only builds routes for the providers listed in the :providers option" do
+    paths = for {{path, _method}, _mfa} <- Ueberauth.routes(providers: [:test]), do: path
+
+    assert paths == ["/auth/test", "/auth/test/callback"]
+  end
+
+  describe "json_library/1" do
+    setup do
+      on_exit(fn ->
+        Application.delete_env(:ueberauth, :json_library)
+        Application.delete_env(:ueberauth_config_test, Ueberauth)
+      end)
+    end
+
+    test "defaults to Jason" do
+      assert Ueberauth.json_library() == Jason
+    end
+
+    test "reads the library from the :ueberauth application config" do
+      Application.put_env(:ueberauth, :json_library, Poison)
+      assert Ueberauth.json_library() == Poison
+    end
+
+    test "reads the library from the per-app config" do
+      Application.put_env(:ueberauth_config_test, Ueberauth, json_library: Poison)
+      assert Ueberauth.json_library(:ueberauth_config_test) == Poison
+    end
+  end
 end
