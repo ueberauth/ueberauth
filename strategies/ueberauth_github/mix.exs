@@ -28,7 +28,8 @@ defmodule Ueberauth.Github.Mixfile do
       {:oauth2, "~> 1.0 or ~> 2.0"},
       ueberauth_dep(),
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
-      {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
+      {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
+      {:mock, "~> 0.3", only: :test}
     ]
   end
 
