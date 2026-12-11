@@ -28,7 +28,8 @@ defmodule Ueberauth.Facebook.Mixfile do
       ueberauth_dep(),
       {:oauth2, "~> 1.0 or ~> 2.0"},
       {:credo, ">= 0.0.0", only: [:dev, :test]},
-      {:ex_doc, ">= 0.24.2", only: :dev, runtime: false}
+      {:ex_doc, ">= 0.24.2", only: :dev, runtime: false},
+      {:mock, "~> 0.3", only: :test}
     ]
   end
 
