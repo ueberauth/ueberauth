@@ -456,6 +456,161 @@ defmodule Ueberauth.Strategy.AppleTest do
 
       assert %OAuth2.AccessToken{access_token: "access-abc123"} = conn.private[:apple_token]
     end
+
+    test "includes user details sent on first sign-in", %{conn: conn, token: token} do
+      user =
+        Jason.encode!(%{
+          "name" => %{"firstName" => "Ada", "lastName" => "Lovelace"},
+          "email" => "ignored@example.com"
+        })
+
+      conn = %{conn | params: Map.merge(conn.params, %{"id_token" => token, "user" => user})}
+      conn = Apple.handle_callback!(conn)
+
+      # Claims from the verified token win over the unverified user payload.
+      assert conn.private[:apple_user] == %{
+               "name" => %{"firstName" => "Ada", "lastName" => "Lovelace"},
+               "email" => "email-abc123@privaterelay.appleid.com",
+               "uid" => "uid-abc123"
+             }
+
+      assert %Ueberauth.Auth.Info{
+               email: "email-abc123@privaterelay.appleid.com",
+               first_name: "Ada",
+               last_name: "Lovelace"
+             } = Apple.info(conn)
+    end
+
+    test "handles a token without an email claim", %{conn: conn} do
+      token = sign_id_token(%{}, ["email"])
+      conn = %{conn | params: %{conn.params | "id_token" => token}}
+      conn = Apple.handle_callback!(conn)
+
+      assert conn.private[:apple_user] == %{"uid" => "uid-abc123"}
+      assert %Ueberauth.Auth.Info{email: nil} = Apple.info(conn)
+    end
+
+    test "passes the callback URL to the token request", %{conn: conn} do
+      expect(OAuth2.Client, :get_token, fn client, _params ->
+        assert client.client_id == "com.example.my-app"
+        assert client.redirect_uri == "https://my-app.example.com/auth/apple/callback"
+
+        {:ok, %OAuth2.Client{token: %OAuth2.AccessToken{access_token: "access-opt"}}}
+      end)
+
+      conn = %{conn | params: %{conn.params | "id_token" => sign_id_token()}}
+      conn = Apple.handle_callback!(conn)
+
+      assert %OAuth2.AccessToken{access_token: "access-opt"} = conn.private[:apple_token]
+    end
+
+    test "reports an error response from the token endpoint", %{conn: conn, token: token} do
+      expect(OAuth2.Client, :get_token, fn _client, _params ->
+        {:error, %OAuth2.Response{status_code: 400, body: %{"error" => "invalid_grant"}}}
+      end)
+
+      conn = %{conn | params: %{conn.params | "id_token" => token}}
+      conn = Apple.handle_callback!(conn)
+
+      assert [%{message_key: "invalid_grant", message: "error requesting token"}] =
+               conn.assigns.ueberauth_failure.errors
+
+      refute conn.private[:apple_token]
+    end
+
+    test "reports the error message sent by Apple", %{conn: conn} do
+      conn = %{conn | params: %{"error" => "user_cancelled_authorize"}}
+      conn = Apple.handle_callback!(conn)
+
+      assert [%{message_key: "auth_failed", message: "user_cancelled_authorize"}] =
+               conn.assigns.ueberauth_failure.errors
+    end
+
+    test "reports a missing code", %{conn: conn} do
+      conn = %{conn | params: %{"state" => "state-abc123"}}
+      conn = Apple.handle_callback!(conn)
+
+      assert [%{message_key: "missing_code", message: "No code received"}] =
+               conn.assigns.ueberauth_failure.errors
+    end
+
+    test "reports a missing id_token", %{conn: conn} do
+      conn = %{conn | params: %{"code" => "code-abc123"}}
+      conn = Apple.handle_callback!(conn)
+
+      assert conn.assigns[:ueberauth_failure]
+    end
+
+    test "reports an unknown signing key", %{conn: conn} do
+      token =
+        UeberauthApple.Keys.private_key()
+        |> JOSE.JWT.sign(
+          %{"alg" => "RS256", "kid" => "unknown-kid"},
+          %{"aud" => "com.example.my-app"}
+        )
+        |> JOSE.JWS.compact()
+        |> elem(1)
+
+      conn = %{conn | params: %{conn.params | "id_token" => token}}
+      conn = Apple.handle_callback!(conn)
+
+      assert [%{message_key: "no_matching_key"}] = conn.assigns.ueberauth_failure.errors
+    end
+
+    test "reports a failure to fetch Apple's public keys", %{conn: conn, token: token} do
+      stub(UeberauthApple.Keys, :public_keys, fn -> {:error, :request_error} end)
+
+      conn = %{conn | params: %{conn.params | "id_token" => token}}
+      conn = Apple.handle_callback!(conn)
+
+      assert [%{message_key: "request_error"}] = conn.assigns.ueberauth_failure.errors
+    end
+  end
+
+  describe "handle_request!/1 options" do
+    setup do
+      conn =
+        conn(:get, "/auth/apple", %{})
+        |> put_strategy_options([])
+        |> put_private(:ueberauth_state_param, "state-abc123")
+
+      %{conn: conn}
+    end
+
+    test "ignores a client_id without a client_secret", %{conn: conn} do
+      conn = put_strategy_options(conn, client_id: "com.example.other")
+      conn = Apple.handle_request!(conn)
+
+      assert redirect_location(conn) =~ "client_id=com.example.my-app"
+    end
+
+    test "omits the nonce and state when Ueberauth provides none", %{conn: conn} do
+      conn = %{conn | private: Map.delete(conn.private, :ueberauth_state_param)}
+      conn = Apple.handle_request!(conn)
+
+      refute redirect_location(conn) =~ "nonce="
+      refute redirect_location(conn) =~ "state="
+    end
+
+    test "requests the code and id_token response type", %{conn: conn} do
+      conn = Apple.handle_request!(conn)
+      assert redirect_location(conn) =~ "response_type=code+id_token"
+    end
+
+    test "uses the configured response mode when no scopes are requested", %{conn: conn} do
+      conn = put_strategy_options(conn, response_mode: "fragment")
+      conn = Apple.handle_request!(conn)
+
+      location = redirect_location(conn)
+      assert location =~ "response_mode=fragment"
+      refute location =~ "scope="
+    end
+
+    test "does not force cookie attributes outside of form_post", %{conn: conn} do
+      conn = Apple.handle_request!(conn)
+      {_status, headers, _body} = sent_resp(conn)
+      refute Enum.any?(headers, fn {key, _} -> key == "set-cookie" end)
+    end
   end
 
   describe "cleanup" do
@@ -515,6 +670,96 @@ defmodule Ueberauth.Strategy.AppleTest do
       assert %Ueberauth.Auth.Info{email: "email-abc123@privaterelay.appleid.com"} =
                Apple.info(conn)
     end
+  end
+
+  describe "accessors" do
+    setup do
+      conn =
+        conn(:post, "/auth/apple/callback", %{})
+        |> put_strategy_options(default_scope: "name email")
+        |> put_private(:apple_token, %OAuth2.AccessToken{
+          access_token: "access-abc123",
+          expires_at: nil,
+          refresh_token: "refresh-abc123",
+          token_type: "Bearer"
+        })
+        |> put_private(:apple_user, %{
+          "name" => %{"firstName" => "Ada", "lastName" => "Lovelace"},
+          "email" => "ada@example.com",
+          "uid" => "uid-abc123"
+        })
+
+      %{conn: conn}
+    end
+
+    test "info includes the name from first sign-in", %{conn: conn} do
+      assert %Ueberauth.Auth.Info{
+               email: "ada@example.com",
+               first_name: "Ada",
+               last_name: "Lovelace"
+             } = Apple.info(conn)
+    end
+
+    test "info has no name on later sign-ins", %{conn: conn} do
+      conn = put_private(conn, :apple_user, %{"uid" => "uid-abc123"})
+
+      assert %Ueberauth.Auth.Info{email: nil, first_name: nil, last_name: nil} =
+               Apple.info(conn)
+    end
+
+    test "credentials do not expire without expires_at", %{conn: conn} do
+      assert %Ueberauth.Auth.Credentials{expires: false, expires_at: nil} =
+               Apple.credentials(conn)
+    end
+
+    test "credentials prefer the scope param over the default", %{conn: conn} do
+      conn = %{conn | params: %{"scope" => "email"}}
+      assert %Ueberauth.Auth.Credentials{scopes: ["email"]} = Apple.credentials(conn)
+    end
+
+    test "uid honours the uid_field option", %{conn: conn} do
+      conn = put_strategy_options(conn, uid_field: :email)
+      assert Apple.uid(conn) == "ada@example.com"
+    end
+
+    test "extra exposes the raw token and user", %{conn: conn} do
+      assert %Ueberauth.Auth.Extra{raw_info: %{token: token, user: user}} = Apple.extra(conn)
+      assert token.access_token == "access-abc123"
+      assert user["uid"] == "uid-abc123"
+    end
+
+    test "cleanup clears the stored token and user", %{conn: conn} do
+      conn = Apple.handle_cleanup!(conn)
+      assert conn.private[:apple_token] == nil
+      assert conn.private[:apple_user] == nil
+    end
+  end
+
+  defp put_strategy_options(conn, options) do
+    put_private(conn, :ueberauth_request_options, %{
+      callback_methods: ["POST"],
+      callback_params: nil,
+      callback_path: "/auth/apple/callback",
+      callback_port: nil,
+      callback_scheme: nil,
+      callback_url: "https://my-app.example.com/auth/apple/callback",
+      options:
+        [
+          callback_url: "https://my-app.example.com/auth/apple/callback",
+          callback_methods: ["POST"],
+          public_keys: {UeberauthApple.Keys, :public_keys, []}
+        ] ++ options,
+      request_path: "/auth/apple",
+      request_port: nil,
+      request_scheme: nil,
+      strategy: Ueberauth.Strategy.Apple,
+      strategy_name: :apple
+    })
+  end
+
+  defp redirect_location(conn) do
+    {302, headers, _body} = sent_resp(conn)
+    Map.fetch!(Enum.into(headers, %{}), "location")
   end
 
   defp sign_id_token(overrides \\ %{}, drop_keys \\ []) do
