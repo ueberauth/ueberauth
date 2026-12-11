@@ -31,12 +31,18 @@ defmodule Ueberauth.Strategy.Twitter.OAuth do
     end
   end
 
-  def access_token({token, token_secret}, verifier, opts \\ []) do
+  def access_token(token, verifier, opts \\ [])
+
+  def access_token({token, token_secret}, verifier, opts) do
     opts
     |> client()
     |> to_url(:access_token)
     |> Internal.get([{"oauth_verifier", verifier}], consumer(client()), token, token_secret)
     |> decode_response
+  end
+
+  def access_token(_token, _verifier, _opts) do
+    {:error, "missing request token"}
   end
 
   def access_token!(access_token, verifier, opts \\ []) do
@@ -88,7 +94,8 @@ defmodule Ueberauth.Strategy.Twitter.OAuth do
 
   defp consumer(client), do: {client.consumer_key, client.consumer_secret, :hmac_sha1}
 
-  defp decode_response({:ok, %{status_code: 200, body: body}}) do
+  @doc false
+  def decode_response({:ok, %{status_code: 200, body: body}}) do
     params = Internal.params_decode(body)
     token = Internal.token(params)
     token_secret = Internal.token_secret(params)
@@ -96,20 +103,24 @@ defmodule Ueberauth.Strategy.Twitter.OAuth do
     {:ok, {token, token_secret}}
   end
 
-  defp decode_response({:ok, %{status_code: 401, body: body}}) do
+  def decode_response({:ok, %{status_code: 401, body: body}}) do
     {:error, "401: #{inspect(body)}"}
   end
 
-  defp decode_response({:ok, %{body: %{"errors" => [error | _]}}}) do
+  def decode_response({:ok, %{body: %{"errors" => [error | _]}}}) do
     {:error, %ApiError{message: error["message"], code: error["code"]}}
   end
 
-  defp decode_response({:error, %{reason: reason}}) do
-    {:error, "#{reason}"}
+  def decode_response({:ok, %{status_code: status_code, body: body}}) do
+    {:error, "#{status_code}: #{inspect(body)}"}
   end
 
-  defp decode_response(error) do
-    {:error, error}
+  def decode_response({:error, %{reason: reason}}) do
+    {:error, "#{inspect(reason)}"}
+  end
+
+  def decode_response(error) do
+    {:error, "unexpected response: #{inspect(error)}"}
   end
 
   defp endpoint("/" <> _path = endpoint, client), do: client.site <> endpoint

@@ -30,7 +30,7 @@ defmodule Ueberauth.Strategy.Twitter do
 
     case OAuth.access_token(token, oauth_verifier) do
       {:ok, access_token} -> fetch_user(conn, access_token)
-      {:error, error} -> set_errors!(conn, [error(error.code, error.reason)])
+      {:error, reason} -> set_errors!(conn, [access_token_error(reason)])
     end
   end
 
@@ -118,6 +118,12 @@ defmodule Ueberauth.Strategy.Twitter do
         set_errors!(conn, [error("token", error["message"])])
     end
   end
+
+  defp access_token_error(%OAuth.ApiError{} = api_error) do
+    error("access_token", Exception.message(api_error))
+  end
+
+  defp access_token_error(message) when is_binary(message), do: error("access_token", message)
 
   defp option(conn, key) do
     default = Keyword.get(default_options(), key)
