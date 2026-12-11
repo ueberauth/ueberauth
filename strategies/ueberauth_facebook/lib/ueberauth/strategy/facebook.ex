@@ -5,7 +5,8 @@ defmodule Ueberauth.Strategy.Facebook do
 
   use Ueberauth.Strategy,
     default_scope: "email,public_profile",
-    profile_fields: "id,email,gender,link,locale,name,timezone,updated_time,verified",
+    profile_fields:
+      "id,email,gender,link,locale,name,timezone,updated_time,verified,picture.type(large)",
     uid_field: :id,
     allowed_request_params: [
       :auth_type,
@@ -120,7 +121,7 @@ defmodule Ueberauth.Strategy.Facebook do
       description: user["bio"],
       email: user["email"],
       first_name: user["first_name"],
-      image: fetch_image(user["id"]),
+      image: fetch_image(user),
       last_name: user["last_name"],
       name: user["name"],
       urls: %{
@@ -143,9 +144,11 @@ defmodule Ueberauth.Strategy.Facebook do
     }
   end
 
-  defp fetch_image(uid) do
-    "https://graph.facebook.com/#{uid}/picture?type=large"
-  end
+  # Facebook serves only a placeholder from the public picture URL, so prefer
+  # the URL returned with the `picture` profile field.
+  defp fetch_image(%{"picture" => %{"data" => %{"url" => url}}}) when is_binary(url), do: url
+  defp fetch_image(%{"id" => uid}), do: "https://graph.facebook.com/#{uid}/picture?type=large"
+  defp fetch_image(_user), do: nil
 
   defp fetch_user(conn, client, config) do
     conn = put_private(conn, :facebook_token, client.token)
