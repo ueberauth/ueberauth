@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1](https://github.com/ueberauth/ueberauth/compare/ueberauth_facebook-v0.10.0...ueberauth_facebook-v0.10.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **ueberauth_facebook:** stop pinning Graph API v2.8 and fix profile images ([#252](https://github.com/ueberauth/ueberauth/issues/252)) ([3084aec](https://github.com/ueberauth/ueberauth/commit/3084aec527eca4d1b5494a5741bb88ba92da4517)), closes [#229](https://github.com/ueberauth/ueberauth/issues/229) [#228](https://github.com/ueberauth/ueberauth/issues/228)
+
 ## [Unreleased]
 
 ## v0.10.0 - 2021-09-23
