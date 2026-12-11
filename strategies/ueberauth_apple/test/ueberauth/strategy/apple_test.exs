@@ -183,6 +183,108 @@ defmodule Ueberauth.Strategy.AppleTest do
              }
     end
 
+    test "ignores forged email in unsigned user param when id_token has no email claim", %{
+      conn: conn
+    } do
+      token = sign_id_token(%{}, ["email", "email_verified", "is_private_email"])
+
+      forged_user =
+        Jason.encode!(%{
+          "email" => "ceo@victim-corp.example",
+          "name" => %{"firstName" => "Victim", "lastName" => "CEO"}
+        })
+
+      conn = %{
+        conn
+        | params: Map.merge(conn.params, %{"id_token" => token, "user" => forged_user})
+      }
+
+      conn = Apple.handle_callback!(conn)
+
+      refute conn.assigns[:ueberauth_failure]
+      assert Apple.uid(conn) == "uid-abc123"
+
+      assert %Ueberauth.Auth.Info{
+               email: nil,
+               first_name: "Victim",
+               last_name: "CEO"
+             } = Apple.info(conn)
+
+      assert conn.private[:apple_user] == %{
+               "uid" => "uid-abc123",
+               "name" => %{"firstName" => "Victim", "lastName" => "CEO"}
+             }
+
+      refute Map.has_key?(Apple.extra(conn).raw_info.user, "email")
+    end
+
+    test "prefers id_token email over unsigned user param email", %{conn: conn, token: token} do
+      forged_user =
+        Jason.encode!(%{
+          "email" => "ceo@victim-corp.example",
+          "name" => %{"firstName" => "Jane", "lastName" => "Doe"}
+        })
+
+      conn = %{
+        conn
+        | params: Map.merge(conn.params, %{"id_token" => token, "user" => forged_user})
+      }
+
+      conn = Apple.handle_callback!(conn)
+
+      assert Apple.info(conn).email == "email-abc123@privaterelay.appleid.com"
+      assert Apple.info(conn).first_name == "Jane"
+      assert Apple.info(conn).last_name == "Doe"
+    end
+
+    test "ignores arbitrary keys and forged uid in unsigned user param", %{
+      conn: conn,
+      token: token
+    } do
+      forged_user =
+        Jason.encode!(%{
+          "uid" => "victim-uid",
+          "sub" => "victim-sub",
+          "admin" => true,
+          "name" => %{"firstName" => "Jane", "extra" => "ignored"}
+        })
+
+      conn = %{
+        conn
+        | params: Map.merge(conn.params, %{"id_token" => token, "user" => forged_user})
+      }
+
+      conn = Apple.handle_callback!(conn)
+
+      assert conn.private[:apple_user] == %{
+               "email" => "email-abc123@privaterelay.appleid.com",
+               "uid" => "uid-abc123",
+               "name" => %{"firstName" => "Jane"}
+             }
+    end
+
+    test "handles malformed or unexpected user param without crashing", %{
+      conn: conn,
+      token: token
+    } do
+      for bad_user <- ["not-json", "[]", "null", ~s({"name":"not-a-map"}), %{"email" => "x"}] do
+        bad_conn = %{
+          conn
+          | params: Map.merge(conn.params, %{"id_token" => token, "user" => bad_user})
+        }
+
+        result = Apple.handle_callback!(bad_conn)
+
+        refute result.assigns[:ueberauth_failure]
+
+        assert %Ueberauth.Auth.Info{
+                 email: "email-abc123@privaterelay.appleid.com",
+                 first_name: nil,
+                 last_name: nil
+               } = Apple.info(result)
+      end
+    end
+
     test "rejects callback with invalid issuer", %{conn: conn} do
       token = sign_id_token(%{"iss" => "https://evil.example"})
       conn = %{conn | params: %{conn.params | "id_token" => token}}
@@ -415,25 +517,24 @@ defmodule Ueberauth.Strategy.AppleTest do
     end
   end
 
-  defp sign_id_token(overrides \\ %{}) do
+  defp sign_id_token(overrides \\ %{}, drop_keys \\ []) do
     now = DateTime.utc_now() |> DateTime.to_unix()
 
     claims =
-      Map.merge(
-        %{
-          "aud" => "com.example.my-app",
-          "email" => "email-abc123@privaterelay.appleid.com",
-          "email_verified" => "true",
-          "exp" => now + 600,
-          "iat" => now - 60,
-          "is_private_email" => "true",
-          "iss" => "https://appleid.apple.com",
-          "nonce" => "nonce-abc123",
-          "nonce_supported" => true,
-          "sub" => "uid-abc123"
-        },
-        overrides
-      )
+      %{
+        "aud" => "com.example.my-app",
+        "email" => "email-abc123@privaterelay.appleid.com",
+        "email_verified" => "true",
+        "exp" => now + 600,
+        "iat" => now - 60,
+        "is_private_email" => "true",
+        "iss" => "https://appleid.apple.com",
+        "nonce" => "nonce-abc123",
+        "nonce_supported" => true,
+        "sub" => "uid-abc123"
+      }
+      |> Map.merge(overrides)
+      |> Map.drop(drop_keys)
 
     UeberauthApple.Keys.private_key()
     |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => "key-abc123"}, claims)

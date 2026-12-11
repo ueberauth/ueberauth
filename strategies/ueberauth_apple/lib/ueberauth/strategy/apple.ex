@@ -134,8 +134,19 @@ defmodule Ueberauth.Strategy.Apple do
   end
 
   # Only the first login callback has user information; subsequent callbacks do not.
+  # The `user` parameter is sent unsigned through the browser, so only extract the
+  # user's name from it; verified identity fields (`uid`, `email`) must come solely
+  # from the signed `id_token`.
   @spec extract_user(map) :: map
-  defp extract_user(%{"user" => user}), do: Ueberauth.json_library().decode!(user)
+  defp extract_user(%{"user" => user}) when is_binary(user) do
+    with {:ok, %{"name" => name}} when is_map(name) <- Ueberauth.json_library().decode(user),
+         name when map_size(name) > 0 <- Map.take(name, ["firstName", "middleName", "lastName"]) do
+      %{"name" => name}
+    else
+      _ -> %{}
+    end
+  end
+
   defp extract_user(_params), do: %{}
 
   # Apple does not always send the email address
