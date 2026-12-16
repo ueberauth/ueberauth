@@ -3,7 +3,7 @@ defmodule Ueberauth.Facebook.Mixfile do
 
   @source_url "https://github.com/ueberauth/ueberauth"
   @source_path "strategies/ueberauth_facebook"
-  @version "0.10.0"
+  @version "0.10.1"
 
   def project do
     [
