@@ -48,6 +48,10 @@ defmodule Ueberauth.Strategy.VK do
 
   You can customize [multiple fields](https://vk.com/dev/auth_sites), such as `default_scope`, `default_display`, `default_state`, `profile_fields`, `uid_field`
 
+  Ueberauth sets the `state` param itself to protect against CSRF, so `default_state`
+  and a `state` query param only take effect when the provider is configured with
+  `ignores_csrf_attack: true`.
+
       config :ueberauth, Ueberauth,
         providers: [
           vk: { Ueberauth.Strategy.VK, [
@@ -95,6 +99,7 @@ defmodule Ueberauth.Strategy.VK do
       |> maybe_replace_param(conn, "state", :default_state)
       |> Enum.filter(fn {k, _} -> Enum.member?(allowed_params, k) end)
       |> Enum.map(fn {k, v} -> {String.to_existing_atom(k), v} end)
+      |> with_state_param(conn)
       |> Keyword.put(:redirect_uri, callback_url(conn))
       |> OAuth.authorize_url!()
 
