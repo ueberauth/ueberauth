@@ -1,11 +1,10 @@
 # Üeberauth Identity
 
-[![Build Status](https://travis-ci.org/ueberauth/ueberauth_identity.svg?branch=master)](https://travis-ci.org/ueberauth/ueberauth_identity)
-[![Module Version](https://img.shields.io/hexpm/v/ueberauth.svg)](https://hex.pm/packages/ueberauth)
-[![Hex Docs](https://img.shields.io/badge/hex-docs-lightgreen.svg)](https://hexdocs.pm/ueberauth/)
-[![Total Download](https://img.shields.io/hexpm/dt/ueberauth.svg)](https://hex.pm/packages/ueberauth)
-[![License](https://img.shields.io/hexpm/l/ueberauth.svg)](https://github.com/ueberauth/ueberauth/blob/master/LICENSE)
-[![Last Updated](https://img.shields.io/github/last-commit/ueberauth/ueberauth.svg)](https://github.com/ueberauth/ueberauth/commits/master)
+[![Module Version](https://img.shields.io/hexpm/v/ueberauth_identity.svg)](https://hex.pm/packages/ueberauth_identity)
+[![Hex Docs](https://img.shields.io/badge/hex-docs-lightgreen.svg)](https://hexdocs.pm/ueberauth_identity/)
+[![Total Download](https://img.shields.io/hexpm/dt/ueberauth_identity.svg)](https://hex.pm/packages/ueberauth_identity)
+[![License](https://img.shields.io/hexpm/l/ueberauth_identity.svg)](https://github.com/ueberauth/ueberauth/blob/main/strategies/ueberauth_identity/LICENSE.md)
+[![Last Updated](https://img.shields.io/github/last-commit/ueberauth/ueberauth.svg?path=strategies%2Fueberauth_identity)](https://github.com/ueberauth/ueberauth/commits/main/strategies/ueberauth_identity)
 
 > A simple username/password strategy for Überauth.
 
@@ -129,4 +128,4 @@ Depending on the configured url you can initial the request through:
 
 Copyright (c) 2015 Daniel Neighman
 
-Released under the MIT License, which can be found in the repository in [LICENSE](./LICENSE).
+Released under the MIT License, which can be found in the repository in [LICENSE.md](https://github.com/ueberauth/ueberauth/blob/main/strategies/ueberauth_identity/LICENSE.md).

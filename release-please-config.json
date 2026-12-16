@@ -27,9 +27,21 @@
       "package-name": "ueberauth_google",
       "component": "ueberauth_google"
     },
+    "strategies/ueberauth_identity": {
+      "package-name": "ueberauth_identity",
+      "component": "ueberauth_identity"
+    },
+    "strategies/ueberauth_slack": {
+      "package-name": "ueberauth_slack",
+      "component": "ueberauth_slack"
+    },
     "strategies/ueberauth_twitter": {
       "package-name": "ueberauth_twitter",
       "component": "ueberauth_twitter"
+    },
+    "strategies/ueberauth_vk": {
+      "package-name": "ueberauth_vk",
+      "component": "ueberauth_vk"
     }
   }
 }

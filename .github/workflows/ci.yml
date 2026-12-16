@@ -127,7 +127,10 @@ jobs:
           - ueberauth_facebook
           - ueberauth_github
           - ueberauth_google
+          - ueberauth_identity
+          - ueberauth_slack
           - ueberauth_twitter
+          - ueberauth_vk
     defaults:
       run:
         working-directory: strategies/${{ matrix.strategy }}

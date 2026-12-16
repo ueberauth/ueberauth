@@ -1,12 +1,12 @@
 # Überauth VK
 
-[![Build Status](https://img.shields.io/travis/sobolevn/ueberauth_vk/master.svg)](https://travis-ci.org/sobolevn/ueberauth_vk) [![Coverage Status](https://coveralls.io/repos/github/sobolevn/ueberauth_vk/badge.svg?branch=master)](https://coveralls.io/github/sobolevn/ueberauth_vk?branch=master) [![Hex Version](https://img.shields.io/hexpm/v/ueberauth_vk.svg)](https://hex.pm/packages/ueberauth_vk) [![License](http://img.shields.io/badge/license-MIT-brightgreen.svg)](http://opensource.org/licenses/MIT)
+[![Hex Version](https://img.shields.io/hexpm/v/ueberauth_vk.svg)](https://hex.pm/packages/ueberauth_vk) [![License](http://img.shields.io/badge/license-MIT-brightgreen.svg)](http://opensource.org/licenses/MIT)
 
 > VK OAuth2 strategy for Überauth.
 
 ## Requirements
 
-We support `elixir` versions `1.4` and above.
+We support `elixir` versions `1.14` and above.
 
 ## Installation
 
@@ -16,10 +16,7 @@ We support `elixir` versions `1.4` and above.
 
     ```elixir
     def deps do
-      # installation via hex:
       [{:ueberauth_vk, "~> 0.3"}]
-      # if you want to use github:
-      # [{:ueberauth_vk, github: "sobolevn/ueberauth_vk"}]
     end
     ```
 
@@ -110,7 +107,7 @@ See [VK API Method Reference > User](https://vk.com/dev/users.get) for full list
 
 ### State
 
-You can also set the custom field called [`state`](https://github.com/sobolevn/ueberauth_vk/pull/20). It is used to prevent "man in the middle" attacks.
+You can also set the custom field called [`state`](https://github.com/ueberauth/ueberauth_vk/pull/20). It is used to prevent "man in the middle" attacks.
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -141,4 +138,4 @@ config :ueberauth, Ueberauth,
 
 ## License
 
-MIT. Please see [LICENSE.md](https://github.com/sobolevn/ueberauth_vk/blob/master/LICENSE.md) for licensing details.
+MIT. Please see [LICENSE.md](https://github.com/ueberauth/ueberauth/blob/main/strategies/ueberauth_vk/LICENSE.md) for licensing details.

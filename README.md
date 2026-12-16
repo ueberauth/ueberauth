@@ -36,7 +36,10 @@ live in this repository under [`strategies/`](https://github.com/ueberauth/ueber
 | [Facebook](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_facebook) | [`ueberauth_facebook`](https://hex.pm/packages/ueberauth_facebook) |
 | [GitHub](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_github) | [`ueberauth_github`](https://hex.pm/packages/ueberauth_github) |
 | [Google](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_google) | [`ueberauth_google`](https://hex.pm/packages/ueberauth_google) |
+| [Identity (username/password)](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_identity) | [`ueberauth_identity`](https://hex.pm/packages/ueberauth_identity) |
+| [Slack](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_slack) | [`ueberauth_slack`](https://hex.pm/packages/ueberauth_slack) |
 | [Twitter](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_twitter) | [`ueberauth_twitter`](https://hex.pm/packages/ueberauth_twitter) |
+| [VK](https://github.com/ueberauth/ueberauth/tree/main/strategies/ueberauth_vk) | [`ueberauth_vk`](https://hex.pm/packages/ueberauth_vk) |
 
 There are many more on [Hex.pm](https://hex.pm). See the
 [Wiki](https://github.com/ueberauth/ueberauth/wiki/List-of-Strategies) for a

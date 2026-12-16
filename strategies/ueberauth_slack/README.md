@@ -94,5 +94,5 @@ config :ueberauth, Ueberauth,
 
 ## License
 
-Please see [LICENSE](https://github.com/ueberauth/ueberauth_slack/blob/master/LICENSE) for licensing details.
+Please see [LICENSE](https://github.com/ueberauth/ueberauth/blob/main/strategies/ueberauth_slack/LICENSE) for licensing details.
 
