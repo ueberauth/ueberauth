@@ -26,7 +26,7 @@ defmodule Ueberauth.Strategy.VKTest do
       |> Path.expand()
       |> File.read()
 
-    user_info = Poison.decode!(json)
+    user_info = Jason.decode!(json)
 
     {:ok, response} =
       "test/fixtures/vk_response.html"

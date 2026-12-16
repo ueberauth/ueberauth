@@ -1,6 +1,8 @@
 defmodule UeberauthSlack.Mixfile do
   use Mix.Project
 
+  @source_url "https://github.com/ueberauth/ueberauth"
+  @source_path "strategies/ueberauth_slack"
   @version "0.7.0"
 
   def project do
@@ -9,11 +11,11 @@ defmodule UeberauthSlack.Mixfile do
       version: @version,
       name: "Ueberauth Slack",
       package: package(),
-      elixir: "~> 1.4",
+      elixir: "~> 1.14",
       build_embedded: Mix.env() == :prod,
       start_permanent: Mix.env() == :prod,
-      source_url: "https://github.com/hassox/ueberauth_slack",
-      homepage_url: "https://github.com/hassox/ueberauth_slack",
+      source_url: @source_url,
+      homepage_url: "#{@source_url}/tree/main/#{@source_path}",
       description: description(),
       deps: deps(),
       docs: docs()
@@ -21,24 +23,27 @@ defmodule UeberauthSlack.Mixfile do
   end
 
   def application do
-    [applications: [:logger, :ueberauth, :oauth2]]
+    [extra_applications: [:logger]]
   end
 
   defp deps do
     [
       {:oauth2, "~> 1.0"},
-      {:ueberauth, "~> 0.7"},
+      ueberauth_dep(),
       {:jason, "~> 1.0"},
 
       # dev/test dependencies
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
-      {:earmark, ">= 0.0.0", only: :dev},
-      {:ex_doc, ">= 0.0.0", only: :dev}
+      {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
     ]
   end
 
   defp docs do
-    [extras: ["README.md", "CONTRIBUTING.md"]]
+    [
+      source_url_pattern:
+        "#{@source_url}/blob/ueberauth_slack-v#{@version}/#{@source_path}/%{path}#L%{line}",
+      extras: ["README.md", "CONTRIBUTING.md"]
+    ]
   end
 
   defp description do
@@ -50,7 +55,15 @@ defmodule UeberauthSlack.Mixfile do
       files: ["lib", "mix.exs", "README.md"],
       maintainers: ["Daniel Neighman"],
       licenses: ["MIT"],
-      links: %{GitHub: "https://github.com/hassox/ueberauth_slack"}
+      links: %{GitHub: "#{@source_url}/tree/main/#{@source_path}"}
     ]
+  end
+
+  # Develop and test against the core library in this repository. Set
+  # HEX_PUBLISH to build the package against the published Hex release.
+  defp ueberauth_dep do
+    if System.get_env("HEX_PUBLISH"),
+      do: {:ueberauth, "~> 0.7"},
+      else: {:ueberauth, path: "../.."}
   end
 end

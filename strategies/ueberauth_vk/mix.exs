@@ -1,8 +1,9 @@
 defmodule UeberauthVK.Mixfile do
   use Mix.Project
 
+  @source_url "https://github.com/ueberauth/ueberauth"
+  @source_path "strategies/ueberauth_vk"
   @version "0.4.0"
-  @url "https://github.com/ueberauth/ueberauth_vk"
 
   def project do
     [
@@ -10,11 +11,11 @@ defmodule UeberauthVK.Mixfile do
       version: @version,
       name: "Ueberauth VK Strategy",
       package: package(),
-      elixir: "~> 1.4",
+      elixir: "~> 1.14",
       build_embedded: Mix.env() == :prod,
       start_permanent: Mix.env() == :prod,
-      source_url: @url,
-      homepage_url: @url,
+      source_url: @source_url,
+      homepage_url: "#{@source_url}/tree/main/#{@source_path}",
       description: description(),
       deps: deps(),
 
@@ -23,8 +24,13 @@ defmodule UeberauthVK.Mixfile do
       docs: docs(),
 
       # Test coverage:
-      test_coverage: [tool: ExCoveralls],
-      preferred_cli_env: [
+      test_coverage: [tool: ExCoveralls]
+    ]
+  end
+
+  def cli do
+    [
+      preferred_envs: [
         coveralls: :test,
         "coveralls.detail": :test,
         "coveralls.post": :test,
@@ -40,7 +46,7 @@ defmodule UeberauthVK.Mixfile do
   defp deps do
     [
       # Auth:
-      {:ueberauth, "~> 0.4"},
+      ueberauth_dep(),
       {:oauth2, "~> 0.9"},
 
       # Tests:
@@ -51,12 +57,17 @@ defmodule UeberauthVK.Mixfile do
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
 
       # Lint:
-      {:credo, "~> 0.8", only: [:dev, :test]}
+      {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false}
     ]
   end
 
   defp docs do
-    [extras: ["README.md"], main: "readme"]
+    [
+      source_url_pattern:
+        "#{@source_url}/blob/ueberauth_vk-v#{@version}/#{@source_path}/%{path}#L%{line}",
+      extras: ["README.md"],
+      main: "readme"
+    ]
   end
 
   defp description do
@@ -68,7 +79,15 @@ defmodule UeberauthVK.Mixfile do
       files: ["lib", "mix.exs", "README.md", "LICENSE.md"],
       maintainers: ["Sobolev Nikita"],
       licenses: ["MIT"],
-      links: %{GitHub: @url}
+      links: %{GitHub: "#{@source_url}/tree/main/#{@source_path}"}
     ]
+  end
+
+  # Develop and test against the core library in this repository. Set
+  # HEX_PUBLISH to build the package against the published Hex release.
+  defp ueberauth_dep do
+    if System.get_env("HEX_PUBLISH"),
+      do: {:ueberauth, "~> 0.4"},
+      else: {:ueberauth, path: "../.."}
   end
 end

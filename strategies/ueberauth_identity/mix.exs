@@ -1,7 +1,8 @@
 defmodule UeberauthIdentity.Mixfile do
   use Mix.Project
 
-  @source_url "https://github.com/ueberauth/ueberauth_identity"
+  @source_url "https://github.com/ueberauth/ueberauth"
+  @source_path "strategies/ueberauth_identity"
   @version "0.4.2"
 
   def project do
@@ -10,7 +11,7 @@ defmodule UeberauthIdentity.Mixfile do
       version: @version,
       name: "Üeberauth Identity",
       package: package(),
-      elixir: "~> 1.2",
+      elixir: "~> 1.14",
       build_embedded: Mix.env() == :prod,
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -19,25 +20,23 @@ defmodule UeberauthIdentity.Mixfile do
   end
 
   def application do
-    [
-      applications: [:logger, :ueberauth]
-    ]
+    [extra_applications: [:logger]]
   end
 
   defp deps do
     [
       {:plug, "~> 1.0"},
-      {:ueberauth, "~> 0.7"},
+      ueberauth_dep(),
 
       # dev/test dependencies
-      {:credo, "~> 1.6", only: [:dev, :test]},
-      {:dogma, ">= 0.0.0", only: [:dev, :test]},
+      {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
     ]
   end
 
   defp docs do
     [
+      source_url_pattern: "#{@source_url}/blob/ueberauth_identity-v#{@version}/#{@source_path}/%{path}#L%{line}",
       extras: [
         "CHANGELOG.md",
         "CONTRIBUTING.md": [title: "Contributing"],
@@ -46,7 +45,6 @@ defmodule UeberauthIdentity.Mixfile do
       ],
       main: "readme",
       source_url: @source_url,
-      source_ref: "#{@version}",
       formatters: ["html"]
     ]
   end
@@ -59,8 +57,16 @@ defmodule UeberauthIdentity.Mixfile do
       licenses: ["MIT"],
       links: %{
         "Changelog" => "https://hexdocs.pm/ueberauth_identity/changelog.html",
-        "GitHub" => @source_url
+        "GitHub" => "#{@source_url}/tree/main/#{@source_path}"
       }
     ]
+  end
+
+  # Develop and test against the core library in this repository. Set
+  # HEX_PUBLISH to build the package against the published Hex release.
+  defp ueberauth_dep do
+    if System.get_env("HEX_PUBLISH"),
+      do: {:ueberauth, "~> 0.7"},
+      else: {:ueberauth, path: "../.."}
   end
 end
