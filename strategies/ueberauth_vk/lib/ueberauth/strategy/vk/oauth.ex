@@ -30,12 +30,11 @@ defmodule Ueberauth.Strategy.VK.OAuth do
   def client(opts \\ []) do
     config = Application.get_env(:ueberauth, Ueberauth.Strategy.VK.OAuth)
 
-    opts =
-      @defaults
-      |> Keyword.merge(config)
-      |> Keyword.merge(opts)
-
-    Client.new(opts)
+    @defaults
+    |> Keyword.merge(config)
+    |> Keyword.merge(opts)
+    |> Client.new()
+    |> Client.put_serializer("application/json", Ueberauth.json_library())
   end
 
   @doc """
@@ -51,8 +50,32 @@ defmodule Ueberauth.Strategy.VK.OAuth do
   def get_token!(params \\ [], opts \\ []) do
     opts
     |> client()
-    |> put_param(:client_secret, client().client_secret)
     |> Client.get_token!(params)
+  end
+
+  @doc """
+  Exchanges the authorization code for an access token.
+
+  Returns `{:ok, token}`, or `{:error, {error, description}}` when VK rejects
+  the code or cannot be reached.
+  """
+  def get_access_token(params \\ [], opts \\ []) do
+    case opts |> client() |> Client.get_token(params) do
+      {:ok, %Client{token: %{access_token: nil} = token}} ->
+        {:error, {token.other_params["error"], token.other_params["error_description"]}}
+
+      {:ok, %Client{token: token}} ->
+        {:ok, token}
+
+      {:error, %OAuth2.Response{body: %{"error" => error} = body}} ->
+        {:error, {error, Map.get(body, "error_description", "")}}
+
+      {:error, %OAuth2.Response{status_code: status_code}} ->
+        {:error, {"OAuth2", "unexpected status #{status_code}"}}
+
+      {:error, %OAuth2.Error{reason: reason}} ->
+        {:error, {"OAuth2", to_string(reason)}}
+    end
   end
 
   # Strategy Callbacks
@@ -63,6 +86,7 @@ defmodule Ueberauth.Strategy.VK.OAuth do
 
   def get_token(client, params, headers) do
     client
+    |> put_param(:client_secret, client.client_secret)
     |> put_header("Accept", "application/json")
     |> AuthCode.get_token(params, headers)
   end

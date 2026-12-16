@@ -45,13 +45,6 @@ We support `elixir` versions `1.14` and above.
       client_secret: System.get_env("VK_CLIENT_SECRET")
     ```
 
-    VK uses `oauth2` 0.9, which decodes JSON responses with Poison unless told otherwise. Configure the
-    JSON library your application uses:
-
-    ```elixir
-    config :oauth2, serializers: %{"application/json" => Jason}
-    ```
-
 6.  Include the Überauth plug in your controller:
 
     ```elixir

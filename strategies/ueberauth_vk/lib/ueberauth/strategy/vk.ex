@@ -78,7 +78,7 @@ defmodule Ueberauth.Strategy.VK do
       :state
     ]
 
-  alias OAuth2.{Response, Error, Client}
+  alias OAuth2.{Client, Error, Response}
   alias Ueberauth.Auth.{Info, Credentials, Extra}
   alias Ueberauth.Strategy.VK.OAuth
 
@@ -112,15 +112,10 @@ defmodule Ueberauth.Strategy.VK do
   def handle_callback!(%Plug.Conn{params: %{"code" => _}} = conn) do
     {code, state} = parse_params(conn)
     opts = [redirect_uri: callback_url(conn)]
-    client = OAuth.get_token!([code: code], opts)
-    token = client.token
 
-    if token.access_token == nil do
-      err = token.other_params["error"]
-      desc = token.other_params["error_description"]
-      set_errors!(conn, [error(err, desc)])
-    else
-      fetch_user(conn, client, state)
+    case OAuth.get_access_token([code: code], opts) do
+      {:ok, token} -> fetch_user(conn, token, state)
+      {:error, {err, desc}} -> set_errors!(conn, [error(err, desc)])
     end
   end
 
@@ -226,21 +221,27 @@ defmodule Ueberauth.Strategy.VK do
     end
   end
 
-  defp fetch_user(conn, client, state) do
+  defp fetch_user(conn, token, state) do
     conn =
       conn
-      |> put_private(:vk_token, client.token)
+      |> put_private(:vk_token, token)
       |> put_private(:vk_state, state)
 
-    path = user_query(conn)
+    client = OAuth.client(token: token)
 
-    case Client.get(client, path) do
-      {:ok, %Response{status_code: 401, body: _body}} ->
+    case Client.get(client, user_query(conn)) do
+      {:ok, %Response{status_code: status_code, body: %{"response" => [user | _]}}}
+      when status_code in 200..399 ->
+        put_private(conn, :vk_user, user)
+
+      {:ok, %Response{body: %{"error" => %{"error_msg" => message}}}} ->
+        set_errors!(conn, [error("vk", message)])
+
+      {:error, %Response{status_code: 401}} ->
         set_errors!(conn, [error("token", "unauthorized")])
 
-      {:ok, %Response{status_code: status_code, body: user}}
-      when status_code in 200..399 ->
-        put_private(conn, :vk_user, List.first(user["response"]))
+      {:error, %Response{status_code: status_code}} ->
+        set_errors!(conn, [error("OAuth2", "unexpected status #{status_code}")])
 
       {:error, %Error{reason: reason}} ->
         set_errors!(conn, [error("OAuth2", reason)])

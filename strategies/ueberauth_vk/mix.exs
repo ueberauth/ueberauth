@@ -47,10 +47,10 @@ defmodule UeberauthVK.Mixfile do
     [
       # Auth:
       ueberauth_dep(),
-      {:oauth2, "~> 0.9"},
+      {:oauth2, "~> 1.0 or ~> 2.0"},
 
       # Tests:
-      {:exvcr, "~> 0.10", only: :test},
+      {:mock, "~> 0.3", only: :test},
       {:excoveralls, ">= 0.0.0", only: :test},
 
       # Docs:
