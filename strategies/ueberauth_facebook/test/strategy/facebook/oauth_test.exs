@@ -10,7 +10,7 @@ defmodule Ueberauth.Strategy.Facebook.OAuthTest do
                client_secret: "client_secret",
                site: "https://graph.facebook.com",
                authorize_url: "https://www.facebook.com/dialog/oauth",
-               token_url: "/v2.8/oauth/access_token",
+               token_url: "/oauth/access_token",
                token_method: :get,
                strategy: OAuth
              } = OAuth.client()
