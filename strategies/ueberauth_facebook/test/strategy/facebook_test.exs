@@ -96,7 +96,8 @@ defmodule Ueberauth.Strategy.FacebookTest do
       "email" => "fred_jones@example.com",
       "bio" => "Mystery solver",
       "link" => "https://facebook.com/fred",
-      "website" => "https://fred.example.com"
+      "website" => "https://fred.example.com",
+      "picture" => %{"data" => %{"url" => "https://cdn.example/fred.jpg"}}
     })
   end
 
@@ -227,7 +228,7 @@ defmodule Ueberauth.Strategy.FacebookTest do
       assert auth.info.last_name == "Jones"
       assert auth.info.email == "fred_jones@example.com"
       assert auth.info.description == "Mystery solver"
-      assert auth.info.image == "https://graph.facebook.com/1234_fred/picture?type=large"
+      assert auth.info.image == "https://cdn.example/fred.jpg"
 
       assert auth.info.urls == %{
                facebook: "https://facebook.com/fred",
@@ -268,7 +269,9 @@ defmodule Ueberauth.Strategy.FacebookTest do
       assert_received {:user_request, path}
       query = user_query(path)
 
-      assert query["fields"] == "id,email,gender,link,locale,name,timezone,updated_time,verified"
+      assert query["fields"] ==
+               "id,email,gender,link,locale,name,timezone,updated_time,verified,picture.type(large)"
+
       refute Map.has_key?(query, "locale")
       assert query["appsecret_proof"] == proof("client_secret", "success_token")
     end
@@ -400,6 +403,18 @@ defmodule Ueberauth.Strategy.FacebookTest do
       Ueberauth.call(conn, Ueberauth.init([]))
 
       refute called(OAuth2.Client.get_token!(:_, :_))
+    end
+  end
+
+  describe "info/1" do
+    test "falls back to the public picture URL when the profile has no picture" do
+      info =
+        :get
+        |> test_conn("/", %{})
+        |> put_private(:facebook_user, %{"id" => "123"})
+        |> Facebook.info()
+
+      assert info.image == "https://graph.facebook.com/123/picture?type=large"
     end
   end
 
