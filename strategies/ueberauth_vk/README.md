@@ -48,6 +48,13 @@ We support `elixir` versions `1.4` and above.
       client_secret: System.get_env("VK_CLIENT_SECRET")
     ```
 
+    VK uses `oauth2` 0.9, which decodes JSON responses with Poison unless told otherwise. Configure the
+    JSON library your application uses:
+
+    ```elixir
+    config :oauth2, serializers: %{"application/json" => Jason}
+    ```
+
 6.  Include the Überauth plug in your controller:
 
     ```elixir
@@ -113,6 +120,9 @@ config :ueberauth, Ueberauth,
 ```
 
 This state will be passed to you in the callback as `/auth/vk?state=<session_id>` and will be available in the success struct.
+
+Ueberauth sets `state` itself to protect against CSRF, so a custom state is only sent when the provider is configured with
+`ignores_csrf_attack: true`. Otherwise Ueberauth's own value is used and checked against a signed cookie in the callback.
 
 ### UID Field
 
