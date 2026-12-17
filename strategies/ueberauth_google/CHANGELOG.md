@@ -2,6 +2,26 @@
 
 ## (Unreleased)
 
+## [0.14.0](https://github.com/ueberauth/ueberauth/compare/ueberauth_google-v0.13.0...ueberauth_google-v0.14.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ueberauth_google:** `info.email` is `nil` for accounts whose email address is not verified by Google. Set `allow_unverified_email: true` in the provider options to report the address regardless, as before.
+* **ueberauth_google:** when the `hd` option is set, accounts whose `hd` claim does not match it can no longer sign in. Apps that relied on `hd` only as a UI hint and accept other accounts should remove the `hd` option.
+* **ueberauth_google:** the ?scope= request parameter is ignored by default and default_scope is always requested. Set allowed_scopes: ["email", "profile"] to let requests pick from those scopes, or allowed_scopes: :any to accept any scope param as before.
+* **ueberauth_google:** with `uid_field: :email`, the callback fails with the "missing_email" error instead of succeeding with a nil uid when Google returns no email, or an unverified one without `allow_unverified_email: true`.
+
+### Bug Fixes
+
+* **ueberauth_google:** apply email verification to uid_field :email ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** enforce the configured hosted domain ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** fail sign-in when uid_field :email has no verified email ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** fail the callback instead of raising on token and userinfo errors ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** ignore the scope request parameter unless allowed ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** only report verified email addresses ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+* **ueberauth_google:** stop attaching client_secret to API requests ([43e90fa](https://github.com/ueberauth/ueberauth/commit/43e90fa6029074f8dfcef7664f0ff3125ce862dc))
+
 ## [0.13.0](https://github.com/ueberauth/ueberauth/compare/ueberauth_google-v0.12.1...ueberauth_google-v0.13.0) (2026-12-11)
 
 
