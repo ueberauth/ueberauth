@@ -2,7 +2,7 @@
   ".": "0.11.0",
   "strategies/ueberauth_apple": "0.8.0",
   "strategies/ueberauth_facebook": "0.10.1",
-  "strategies/ueberauth_github": "0.8.3",
+  "strategies/ueberauth_github": "0.9.0",
   "strategies/ueberauth_google": "0.13.0",
   "strategies/ueberauth_identity": "0.4.2",
   "strategies/ueberauth_slack": "0.7.0",
