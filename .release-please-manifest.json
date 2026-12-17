@@ -1,6 +1,6 @@
 {
   ".": "0.12.0",
-  "strategies/ueberauth_apple": "0.8.0",
+  "strategies/ueberauth_apple": "0.9.0",
   "strategies/ueberauth_facebook": "0.11.0",
   "strategies/ueberauth_github": "0.9.0",
   "strategies/ueberauth_google": "0.14.0",

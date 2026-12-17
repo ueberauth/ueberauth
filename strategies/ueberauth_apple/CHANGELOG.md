@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/ueberauth/ueberauth/compare/ueberauth_apple-v0.8.0...ueberauth_apple-v0.9.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ueberauth_apple:** the ?scope= request parameter is ignored by default and default_scope is always requested. Set allowed_scopes: ["name", "email"] to let requests pick from those scopes, or allowed_scopes: :any to accept any scope param as before.
+* **ueberauth_apple:** `info.email` is `nil` for Apple accounts whose email address Apple has not verified. Set `allow_unverified_email: true` in the provider options to report the address regardless, as before.
+* **ueberauth_apple:** credentials.scopes no longer reflects a `scope` param on the callback, and an empty default_scope now gives `[]` instead of `[""]`. A failure from an Apple `error` callback now has Apple's error code (for example "user_cancelled_authorize") as message_key instead of "auth_failed", and a fixed message instead of the error text. There is no option to restore the old behaviour; read the code from message_key.
+* **ueberauth_apple:** with `uid_field: :email`, sign-in fails with the `missing_email` error when Apple has not verified the address or sends none. Set `allow_unverified_email: true` to accept unverified addresses; use the default `uid_field` (`sub`) to sign in users without an address.
+
+### Bug Fixes
+
+* **ueberauth_apple:** cache Apple's public keys ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** check the id_token nonce against the verified state ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** do not report request params as granted scopes or error text ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** fail sign-in when uid_field :email has no verified email ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** fail the callback instead of raising on malformed tokens and token errors ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** ignore the scope request parameter unless allowed ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** only report verified email addresses ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+* **ueberauth_apple:** require the token endpoint id_token to match the callback id_token ([7b1e395](https://github.com/ueberauth/ueberauth/commit/7b1e39502fdba963a15005d174f4bd259082bcda))
+
 ## [0.8.0](https://github.com/ueberauth/ueberauth/compare/ueberauth_apple-v0.7.0...ueberauth_apple-v0.8.0) (2026-12-11)
 
 
