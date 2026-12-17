@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2](https://github.com/ueberauth/ueberauth/compare/ueberauth_twitter-v0.4.1...ueberauth_twitter-v0.4.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ueberauth_twitter:** check the callback oauth_token against the session request token ([20a6563](https://github.com/ueberauth/ueberauth/commit/20a656308f4c0e751409e937d0bf4e9be566d05e))
+* **ueberauth_twitter:** fail the callback instead of raising on API errors ([20a6563](https://github.com/ueberauth/ueberauth/commit/20a656308f4c0e751409e937d0bf4e9be566d05e))
+* **ueberauth_twitter:** fail the callback when the user response is not a map ([20a6563](https://github.com/ueberauth/ueberauth/commit/20a656308f4c0e751409e937d0bf4e9be566d05e))
+* **ueberauth_twitter:** match the Content-Type header case-insensitively ([20a6563](https://github.com/ueberauth/ueberauth/commit/20a656308f4c0e751409e937d0bf4e9be566d05e))
+* **ueberauth_twitter:** return errors for malformed JSON and non-atom transport reasons ([20a6563](https://github.com/ueberauth/ueberauth/commit/20a656308f4c0e751409e937d0bf4e9be566d05e))
+
 ## [Unreleased]
 
 ## v0.4.1 - 2021-07-19
