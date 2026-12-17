@@ -20,6 +20,9 @@ defmodule Ueberauth.Strategy.Twitter.OAuthHttpTest do
          headers: [{"content-type", content_type}]
        }}
 
+  defp response_with_header(name, value, body),
+    do: {:ok, %HTTPoison.Response{status_code: 200, body: body, headers: [{name, value}]}}
+
   defp with_http(result, fun) do
     with_mock HTTPoison, get: fn _url, _headers, _opts -> result end do
       fun.()
@@ -62,6 +65,22 @@ defmodule Ueberauth.Strategy.Twitter.OAuthHttpTest do
       end)
     end
 
+    test "returns a non-atom transport error reason as a string" do
+      with_http(
+        {:error, %HTTPoison.Error{reason: {:tls_alert, {:handshake_failure, ~c"x"}}}},
+        fn ->
+          assert {:error, reason} = OAuth.request_token([], @opts)
+          assert reason =~ "tls_alert"
+        end
+      )
+    end
+
+    test "returns an error for a malformed JSON body instead of raising" do
+      with_http(response(400, "{not json", "application/json"), fn ->
+        assert OAuth.request_token([], @opts) == {:error, "invalid_json"}
+      end)
+    end
+
     test "returns an error for an unexpected response" do
       with_http(response(500, "boom"), fn ->
         assert {:error, _} = OAuth.request_token([], @opts)
@@ -98,6 +117,38 @@ defmodule Ueberauth.Strategy.Twitter.OAuthHttpTest do
     test "signs and decodes JSON responses" do
       with_http(response(200, ~s({"id_str":"1"}), "application/json"), fn ->
         assert {:ok, %{body: %{"id_str" => "1"}}} =
+                 OAuth.get("/1.1/account/verify_credentials.json", {"t", "s"})
+      end)
+    end
+
+    test "decodes JSON when the Content-Type header name is capitalised" do
+      result = response_with_header("Content-Type", "application/json", ~s({"id_str":"1"}))
+
+      with_http(result, fn ->
+        assert {:ok, %{body: %{"id_str" => "1"}}} =
+                 OAuth.get("/1.1/account/verify_credentials.json", {"t", "s"})
+      end)
+    end
+
+    test "decodes JSON when the Content-Type header name is upper case" do
+      result =
+        response_with_header(
+          "CONTENT-TYPE",
+          "Application/JSON; charset=utf-8",
+          ~s({"id_str":"1"})
+        )
+
+      with_http(result, fn ->
+        assert {:ok, %{body: %{"id_str" => "1"}}} =
+                 OAuth.get("/1.1/account/verify_credentials.json", {"t", "s"})
+      end)
+    end
+
+    test "leaves a body that is not JSON undecoded" do
+      result = response_with_header("Content-Type", "application/jsonp", ~s({"id_str":"1"}))
+
+      with_http(result, fn ->
+        assert {:ok, %{body: ~s({"id_str":"1"})}} =
                  OAuth.get("/1.1/account/verify_credentials.json", {"t", "s"})
       end)
     end

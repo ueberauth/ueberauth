@@ -71,7 +71,7 @@ defmodule UeberauthTwitter.Mixfile do
   # HEX_PUBLISH to build the package against the published Hex release.
   defp ueberauth_dep do
     if System.get_env("HEX_PUBLISH"),
-      do: {:ueberauth, "~> 0.7"},
+      do: {:ueberauth, "~> 0.11"},
       else: {:ueberauth, path: "../.."}
   end
 end

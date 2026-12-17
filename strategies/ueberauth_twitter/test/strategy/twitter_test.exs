@@ -66,16 +66,8 @@ defmodule Ueberauth.Strategy.TwitterTest do
   end
 
   defp twitter("/oauth/access_token", auth) do
-    cond do
-      auth =~ ~s(oauth_verifier="good_verifier") ->
-        text("oauth_token=access_token&oauth_token_secret=access_secret")
-
-      auth =~ ~s(oauth_verifier="unauthorized_verifier") ->
-        text("oauth_token=unauthorized_token&oauth_token_secret=s")
-
-      auth =~ ~s(oauth_verifier="api_error_verifier") ->
-        text("oauth_token=api_error_token&oauth_token_secret=s")
-    end
+    [_, verifier] = Regex.run(~r/oauth_verifier="([^"]+)"/, auth)
+    access_token_response(verifier)
   end
 
   defp twitter("/1.1/account/verify_credentials.json", auth) do
@@ -88,14 +80,39 @@ defmodule Ueberauth.Strategy.TwitterTest do
 
       auth =~ ~s(oauth_token="api_error_token") ->
         json(429, %{"errors" => [%{"message" => "Rate limit exceeded"}]})
+
+      auth =~ ~s(oauth_token="html_error_token") ->
+        text("<html>Bad gateway</html>", 502)
+
+      auth =~ ~s(oauth_token="text_user_token") ->
+        text("id_str=12345")
+
+      auth =~ ~s(oauth_token="transport_token") ->
+        {:error, %HTTPoison.Error{reason: :timeout}}
     end
   end
 
-  defp text(body),
+  defp access_token_response("good_verifier"),
+    do: text("oauth_token=access_token&oauth_token_secret=access_secret")
+
+  defp access_token_response("denied_verifier"), do: text("denied", 401)
+
+  defp access_token_response("json_error_verifier"),
+    do: json(403, %{"errors" => [%{"message" => "Forbidden", "code" => 99}]})
+
+  defp access_token_response("unexpected_verifier"), do: text("boom", 500)
+
+  # Any other "<name>_verifier" is exchanged for the access token "<name>_token".
+  defp access_token_response(verifier) do
+    name = String.replace_suffix(verifier, "_verifier", "")
+    text("oauth_token=#{name}_token&oauth_token_secret=s")
+  end
+
+  defp text(body, status \\ 200),
     do:
       {:ok,
        %HTTPoison.Response{
-         status_code: 200,
+         status_code: status,
          body: body,
          headers: [{"content-type", "text/plain"}]
        }}
@@ -123,6 +140,9 @@ defmodule Ueberauth.Strategy.TwitterTest do
     |> set_csrf_cookies(csrf_conn)
     |> Ueberauth.call(routes)
   end
+
+  defp verifier_params(verifier, state),
+    do: %{oauth_token: "request_token", oauth_verifier: verifier, state: state}
 
   describe "request phase" do
     test "stores the request token in the session and redirects to Twitter" do
@@ -152,7 +172,11 @@ defmodule Ueberauth.Strategy.TwitterTest do
 
   describe "callback phase" do
     test "populates the auth struct on success", %{csrf_conn: csrf_conn, csrf_state: csrf_state} do
-      conn = callback(%{oauth_verifier: "good_verifier", state: csrf_state}, csrf_conn)
+      conn =
+        callback(
+          %{oauth_token: "request_token", oauth_verifier: "good_verifier", state: csrf_state},
+          csrf_conn
+        )
 
       assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = conn
       assert auth.provider == :twitter
@@ -181,7 +205,10 @@ defmodule Ueberauth.Strategy.TwitterTest do
       csrf_conn: csrf_conn,
       csrf_state: csrf_state
     } do
-      callback(%{oauth_verifier: "good_verifier", state: csrf_state}, csrf_conn)
+      callback(
+        %{oauth_token: "request_token", oauth_verifier: "good_verifier", state: csrf_state},
+        csrf_conn
+      )
 
       assert_received {:http_get, "https://api.twitter.com/1.1/account/verify_credentials.json",
                        auth, opts}
@@ -204,7 +231,15 @@ defmodule Ueberauth.Strategy.TwitterTest do
       routes = Ueberauth.routes() |> set_options(conn, uid_field: "screen_name")
 
       assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} =
-               callback(%{oauth_verifier: "good_verifier", state: csrf_state}, csrf_conn, routes)
+               callback(
+                 %{
+                   oauth_token: "request_token",
+                   oauth_verifier: "good_verifier",
+                   state: csrf_state
+                 },
+                 csrf_conn,
+                 routes
+               )
 
       assert auth.uid == "fredj"
     end
@@ -213,7 +248,11 @@ defmodule Ueberauth.Strategy.TwitterTest do
       csrf_conn: csrf_conn,
       csrf_state: csrf_state
     } do
-      conn = callback(%{oauth_verifier: "good_verifier", state: csrf_state}, csrf_conn)
+      conn =
+        callback(
+          %{oauth_token: "request_token", oauth_verifier: "good_verifier", state: csrf_state},
+          csrf_conn
+        )
 
       assert get_session(conn, :twitter_token) == nil
       assert conn.private.twitter_user == nil
@@ -235,11 +274,61 @@ defmodule Ueberauth.Strategy.TwitterTest do
       refute Map.has_key?(conn.assigns, :ueberauth_auth)
     end
 
+    test "an oauth_token that differs from the session request token is rejected", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn =
+        callback(
+          %{oauth_token: "other_token", oauth_verifier: "good_verifier", state: csrf_state},
+          csrf_conn
+        )
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_token"}] = failure.errors
+      refute_received {:http_get, "https://api.twitter.com/oauth/access_token", _, _}
+    end
+
+    test "a missing oauth_token is rejected", %{csrf_conn: csrf_conn, csrf_state: csrf_state} do
+      conn = callback(%{oauth_verifier: "good_verifier", state: csrf_state}, csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_token"}] = failure.errors
+      refute_received {:http_get, "https://api.twitter.com/oauth/access_token", _, _}
+    end
+
+    test "a missing session request token fails instead of raising", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn =
+        :get
+        |> test_conn("/auth/twitter/callback", %{
+          oauth_token: "request_token",
+          oauth_verifier: "good_verifier",
+          state: csrf_state
+        })
+        |> set_csrf_cookies(csrf_conn)
+        |> Ueberauth.call(Ueberauth.init([]))
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "missing_token"}] = failure.errors
+      refute_received {:http_get, "https://api.twitter.com/oauth/access_token", _, _}
+    end
+
     test "401 from verify_credentials is reported as unauthorized", %{
       csrf_conn: csrf_conn,
       csrf_state: csrf_state
     } do
-      conn = callback(%{oauth_verifier: "unauthorized_verifier", state: csrf_state}, csrf_conn)
+      conn =
+        callback(
+          %{
+            oauth_token: "request_token",
+            oauth_verifier: "unauthorized_verifier",
+            state: csrf_state
+          },
+          csrf_conn
+        )
 
       assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
 
@@ -251,12 +340,89 @@ defmodule Ueberauth.Strategy.TwitterTest do
       csrf_conn: csrf_conn,
       csrf_state: csrf_state
     } do
-      conn = callback(%{oauth_verifier: "api_error_verifier", state: csrf_state}, csrf_conn)
+      conn =
+        callback(
+          %{
+            oauth_token: "request_token",
+            oauth_verifier: "api_error_verifier",
+            state: csrf_state
+          },
+          csrf_conn
+        )
 
       assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
 
       assert [%Ueberauth.Failure.Error{message_key: "token", message: "Rate limit exceeded"}] =
                failure.errors
+    end
+
+    test "a string error from the access token request fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("denied_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+
+      assert [%Ueberauth.Failure.Error{message_key: "access_token_error", message: message}] =
+               failure.errors
+
+      assert message =~ "401"
+    end
+
+    test "an API error from the access token request fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("json_error_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+
+      assert [%Ueberauth.Failure.Error{message_key: "99", message: "Forbidden"}] =
+               failure.errors
+    end
+
+    test "an unexpected access token response fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("unexpected_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "access_token_error"}] = failure.errors
+    end
+
+    test "a non-JSON error body from verify_credentials fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("html_error_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+
+      assert [%Ueberauth.Failure.Error{message_key: "token", message: message}] = failure.errors
+      refute message =~ "html"
+    end
+
+    test "a verify_credentials body that is not a JSON object fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("text_user_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_user"}] = failure.errors
+      refute Map.has_key?(conn.assigns, :ueberauth_auth)
+    end
+
+    test "a transport error from verify_credentials fails the callback", %{
+      csrf_conn: csrf_conn,
+      csrf_state: csrf_state
+    } do
+      conn = callback(verifier_params("transport_verifier", csrf_state), csrf_conn)
+
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
+      assert [%Ueberauth.Failure.Error{message_key: "token", message: "timeout"}] = failure.errors
     end
 
     test "a mismatched state is rejected as a CSRF attack before any API call", %{
