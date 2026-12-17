@@ -38,6 +38,43 @@ defmodule Ueberauth.Strategy.GithubTest do
     %{"email" => "primary@example.com", "primary" => true, "verified" => true}
   ]
 
+  @not_found {:error, %OAuth2.Response{status_code: 404, body: %{"message" => "Not Found"}}}
+
+  # Email scenarios: the "email:<name>" code selects the profile email returned
+  # by /user and the /user/emails response.
+  @email_scenarios %{
+    "unverified_primary" =>
+      {nil,
+       [
+         %{"email" => "primary@example.com", "primary" => true, "verified" => false},
+         %{"email" => "secondary@example.com", "primary" => false, "verified" => true}
+       ]},
+    "both_verified" =>
+      {"public@example.com",
+       [
+         %{"email" => "public@example.com", "primary" => false, "verified" => true},
+         %{"email" => "primary@example.com", "primary" => true, "verified" => true}
+       ]},
+    "profile_not_listed" =>
+      {"public@example.com",
+       [%{"email" => "primary@example.com", "primary" => true, "verified" => false}]},
+    "profile_unverified" =>
+      {"public@example.com",
+       [
+         %{"email" => "primary@example.com", "primary" => true, "verified" => false},
+         %{"email" => "public@example.com", "primary" => false, "verified" => false}
+       ]},
+    "profile_verified" =>
+      {"public@example.com",
+       [
+         %{"email" => "primary@example.com", "primary" => true, "verified" => false},
+         %{"email" => "public@example.com", "primary" => false, "verified" => true}
+       ]},
+    "verified_string" =>
+      {nil, [%{"email" => "primary@example.com", "primary" => true, "verified" => "true"}]},
+    "emails_unavailable" => {"public@example.com", @not_found}
+  }
+
   setup_with_mocks([
     {OAuth2.Client, [:passthrough],
      [
@@ -86,6 +123,13 @@ defmodule Ueberauth.Strategy.GithubTest do
     Ueberauth.call(conn, routes)
   end
 
+  defp email_for(scenario, ctx, opts \\ []) do
+    assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} =
+             callback("email:" <> scenario, ctx, opts)
+
+    auth.info.email
+  end
+
   defp failure(conn) do
     assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = conn
     failure
@@ -119,9 +163,6 @@ defmodule Ueberauth.Strategy.GithubTest do
   defp oauth2_get_token!(client, [code: "private_email_code"], _headers, _opts),
     do: with_token(client, access_token("private_email_token"))
 
-  defp oauth2_get_token!(client, [code: "public_email_code"], _headers, _opts),
-    do: with_token(client, access_token("public_email_token"))
-
   defp oauth2_get_token!(client, [code: "no_primary_code"], _headers, _opts),
     do: with_token(client, access_token("no_primary_token"))
 
@@ -139,6 +180,18 @@ defmodule Ueberauth.Strategy.GithubTest do
 
   defp oauth2_get_token!(client, [code: "unknown_error_code"], _headers, _opts),
     do: with_token(client, access_token("unknown_error_token"))
+
+  defp oauth2_get_token!(client, [code: "email:" <> scenario], _headers, _opts),
+    do: with_token(client, access_token("email:" <> scenario))
+
+  defp oauth2_get_token!(_client, [code: "token_error_code"], _headers, _opts),
+    do: raise(%OAuth2.Error{reason: "Server responded with status: 500"})
+
+  defp oauth2_get_token!(client, [code: "user_status_code"], _headers, _opts),
+    do: with_token(client, access_token("user_status_token"))
+
+  defp oauth2_get_token!(client, [code: "emails_status_code"], _headers, _opts),
+    do: with_token(client, access_token("emails_status_token"))
 
   # GitHub answers a bad code with 200 and an error body, so there is no access token.
   defp oauth2_get_token!(client, [code: "bad_code"], _headers, _opts) do
@@ -169,12 +222,6 @@ defmodule Ueberauth.Strategy.GithubTest do
   defp oauth2_get(%{token: %{access_token: "private_email_token"}}, "/user/emails", _, _),
     do: response([])
 
-  defp oauth2_get(%{token: %{access_token: "public_email_token"}}, "/user", _, _),
-    do: response(Map.put(@user, "email", "public@example.com"))
-
-  defp oauth2_get(%{token: %{access_token: "public_email_token"}}, "/user/emails", _, _),
-    do: response(@emails)
-
   defp oauth2_get(%{token: %{access_token: "no_primary_token"}}, "/user", _, _),
     do: response(@user)
 
@@ -199,6 +246,29 @@ defmodule Ueberauth.Strategy.GithubTest do
   defp oauth2_get(%{token: %{access_token: "unknown_error_token"}}, "/user", _, _),
     do: {:error, :boom}
 
+  # oauth2 2.x returns {:error, response} for 4xx, but other versions and
+  # adapters may not.
+  defp oauth2_get(%{token: %{access_token: "user_status_token"}}, "/user", _, _),
+    do: response(%{"message" => "Not Found"}, 404)
+
+  defp oauth2_get(%{token: %{access_token: "emails_status_token"}}, "/user", _, _),
+    do: response(@user)
+
+  defp oauth2_get(%{token: %{access_token: "emails_status_token"}}, "/user/emails", _, _),
+    do: response(%{"message" => "Not Found"}, 404)
+
+  defp oauth2_get(%{token: %{access_token: "email:" <> scenario}}, "/user", _, _) do
+    {email, _emails} = Map.fetch!(@email_scenarios, scenario)
+    response(Map.put(@user, "email", email))
+  end
+
+  defp oauth2_get(%{token: %{access_token: "email:" <> scenario}}, "/user/emails", _, _) do
+    case Map.fetch!(@email_scenarios, scenario) do
+      {_email, emails} when is_list(emails) -> response(emails)
+      {_email, error} -> error
+    end
+  end
+
   describe "request phase" do
     test "redirects to the GitHub authorize url with the expected params" do
       conn = test_conn(:get, "/auth/github", %{})
@@ -218,7 +288,7 @@ defmodule Ueberauth.Strategy.GithubTest do
                "client_id" => "client_id",
                "redirect_uri" => "http://www.example.com/auth/github/callback",
                "response_type" => "code",
-               "scope" => ""
+               "scope" => "user:email"
              } = params
 
       # The client secret must never leak into the browser redirect.
@@ -240,11 +310,29 @@ defmodule Ueberauth.Strategy.GithubTest do
       assert %{"scope" => "user,public_repo"} = conn |> Ueberauth.call(routes) |> query_params()
     end
 
-    test "the scope request param overrides default_scope" do
-      conn = test_conn(:get, "/auth/github", %{scope: "gist"})
-      routes = Ueberauth.routes() |> set_options(conn, default_scope: "user")
+    test "ignores the scope request param by default" do
+      conn = test_conn(:get, "/auth/github", %{scope: "repo,delete_repo"})
+      routes = set_options(Ueberauth.routes(), conn, default_scope: "user")
 
-      assert %{"scope" => "gist"} = conn |> Ueberauth.call(routes) |> query_params()
+      assert %{"scope" => "user"} = conn |> Ueberauth.call(routes) |> query_params()
+    end
+
+    for scope <- ["user:email repo", "user:email,repo"] do
+      test "uses an allowed scope request param #{inspect(scope)} space-separated" do
+        conn = test_conn(:get, "/auth/github", %{scope: unquote(scope)})
+        options = [allowed_scopes: ["user:email", "repo"], default_scope: "user"]
+        routes = set_options(Ueberauth.routes(), conn, options)
+
+        assert %{"scope" => "user:email repo"} = conn |> Ueberauth.call(routes) |> query_params()
+      end
+    end
+
+    test "uses default_scope when the scope request param is not allowed" do
+      conn = test_conn(:get, "/auth/github", %{scope: "user:email repo,gist"})
+      options = [allowed_scopes: ["user:email", "repo"], default_scope: "user"]
+      routes = set_options(Ueberauth.routes(), conn, options)
+
+      assert %{"scope" => "user"} = conn |> Ueberauth.call(routes) |> query_params()
     end
 
     test "sends an empty redirect_uri when send_redirect_uri is false" do
@@ -338,17 +426,82 @@ defmodule Ueberauth.Strategy.GithubTest do
 
       assert auth.uid == "uid_login"
     end
+
+    test "email uses the verified email address", ctx do
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} =
+               callback("uid_code", ctx, uid_field: :email)
+
+      assert auth.uid == "primary@example.com"
+    end
+
+    test "email fails the callback when there is no verified email address", ctx do
+      assert %Failure{errors: [%Error{message_key: "missing_email"}]} =
+               "email:unverified_primary" |> callback(ctx, uid_field: :email) |> failure()
+    end
+
+    test "email fails the callback when /user/emails cannot be read", ctx do
+      assert %Failure{errors: [%Error{message_key: "missing_email"}]} =
+               "email:emails_unavailable" |> callback(ctx, uid_field: :email) |> failure()
+    end
+
+    test "email uses the noreply address with allow_private_emails", ctx do
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} =
+               callback("email:unverified_primary", ctx,
+                 uid_field: :email,
+                 allow_private_emails: true
+               )
+
+      assert auth.uid == "583231+octocat@users.noreply.github.com"
+    end
   end
 
   describe "email selection" do
-    test "prefers the public email on the profile", ctx do
-      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback("public_email_code", ctx)
-      assert auth.info.email == "public@example.com"
-    end
-
-    test "falls back to the primary email from /user/emails", ctx do
+    test "uses the verified primary email from /user/emails", ctx do
       assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback("success_code", ctx)
       assert auth.info.email == "primary@example.com"
+    end
+
+    test "prefers the verified primary email over a verified profile email", ctx do
+      assert email_for("both_verified", ctx) == "primary@example.com"
+    end
+
+    test "ignores a primary email that is not verified", ctx do
+      assert email_for("unverified_primary", ctx) == nil
+    end
+
+    test "only treats a boolean true as verified", ctx do
+      assert email_for("verified_string", ctx) == nil
+    end
+
+    test "ignores a profile email that is not in /user/emails", ctx do
+      assert email_for("profile_not_listed", ctx) == nil
+    end
+
+    test "ignores a profile email that /user/emails lists as unverified", ctx do
+      assert email_for("profile_unverified", ctx) == nil
+    end
+
+    test "uses a profile email that /user/emails lists as verified", ctx do
+      assert email_for("profile_verified", ctx) == "public@example.com"
+    end
+
+    test "ignores the profile email when /user/emails cannot be read", ctx do
+      assert email_for("emails_unavailable", ctx) == nil
+    end
+
+    test "uses the noreply address when no verified email exists and allow_private_emails is on",
+         ctx do
+      assert email_for("unverified_primary", ctx, allow_private_emails: true) ==
+               "583231+octocat@users.noreply.github.com"
+    end
+
+    test "keeps the full emails list with the verified flags in raw_info", ctx do
+      {_email, emails} = @email_scenarios["unverified_primary"]
+
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} =
+               callback("email:unverified_primary", ctx)
+
+      assert auth.extra.raw_info.user["emails"] == emails
     end
 
     test "is nil when the email is private and allow_private_emails is off", ctx do
@@ -424,6 +577,41 @@ defmodule Ueberauth.Strategy.GithubTest do
     test "unrecognised error from the user endpoint", ctx do
       assert %Failure{errors: [%Error{message_key: "OAuth2", message: "unknown error"}]} =
                "unknown_error_code" |> callback(ctx) |> failure()
+    end
+
+    test "non-binary code is treated as missing", %{csrf_state: state, csrf_conn: csrf_conn} do
+      conn =
+        test_conn(:get, "/auth/github/callback", %{code: ["success_code"], state: state})
+        |> set_csrf_cookies(csrf_conn)
+
+      assert %Failure{errors: [%Error{message_key: "missing_code"}]} =
+               conn |> Ueberauth.call(Ueberauth.init([])) |> failure()
+
+      assert_not_called(OAuth2.Client.get_token!(:_, :_, :_, :_))
+    end
+
+    test "token endpoint error fails the callback without its details", ctx do
+      assert %Failure{
+               errors: [
+                 %Error{message_key: "OAuth2", message: "Failed to obtain an access token"}
+               ]
+             } = "token_error_code" |> callback(ctx) |> failure()
+    end
+
+    test "unexpected status from the user endpoint", ctx do
+      assert %Failure{errors: [%Error{message_key: "OAuth2", message: "unknown error"}]} =
+               "user_status_code" |> callback(ctx) |> failure()
+    end
+
+    test "unexpected status from the emails endpoint", ctx do
+      assert %Failure{
+               errors: [
+                 %Error{
+                   message_key: "OAuth2",
+                   message: "unexpected response from the emails endpoint"
+                 }
+               ]
+             } = "emails_status_code" |> callback(ctx) |> failure()
     end
 
     test "failed callbacks do not assign an auth struct", ctx do

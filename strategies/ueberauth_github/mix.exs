@@ -25,7 +25,7 @@ defmodule Ueberauth.Github.Mixfile do
 
   defp deps do
     [
-      {:oauth2, "~> 1.0 or ~> 2.0"},
+      {:oauth2, "~> 2.1"},
       ueberauth_dep(),
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
@@ -66,7 +66,7 @@ defmodule Ueberauth.Github.Mixfile do
   # HEX_PUBLISH to build the package against the published Hex release.
   defp ueberauth_dep do
     if System.get_env("HEX_PUBLISH"),
-      do: {:ueberauth, "~> 0.7"},
+      do: {:ueberauth, "~> 0.11"},
       else: {:ueberauth, path: "../.."}
   end
 end

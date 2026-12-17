@@ -59,7 +59,9 @@ defmodule Ueberauth.Strategy.Github do
           github: { Ueberauth.Strategy.Github, [uid_field: :email] }
         ]
 
-  Default is `:id`.
+  Default is `:id`. With `uid_field: :email` the uid is the verified email
+  address described under "Email" below, and the callback fails with the
+  error key `"missing_email"` when there is none. Email addresses can change, so prefer the default `:id`.
 
   To set the default 'scopes' (permissions):
 
@@ -68,12 +70,47 @@ defmodule Ueberauth.Strategy.Github do
           github: { Ueberauth.Strategy.Github, [default_scope: "user,public_repo"] }
         ]
 
-  Default is empty ("") which "Grants read-only access to public information
-  (includes public user profile info, public repository info, and gists)"
+  Default is `"user:email"`, which grants read access to the user's email
+  addresses so that a verified email can be reported (see "Email" below). Set
+  `default_scope: ""` to request only public information; `info.email` is then
+  `nil` (or the noreply address with `allow_private_emails: true`).
+
+  ### Allowed scopes
+
+  The `scope` request parameter (`/auth/github?scope=user:email%20gist`) is
+  ignored by default, because anyone can put it in a sign-in link and make
+  users grant broader access than your app needs. To let requests choose from
+  a set of scopes, list them in `allowed_scopes`; a request asking for any
+  other scope gets `default_scope`:
+
+      config :ueberauth, Ueberauth,
+        providers: [
+          github: {Ueberauth.Strategy.Github, [allowed_scopes: ["user:email", "gist"]]}
+        ]
+
+  Scopes in the parameter may be separated by spaces or commas
+  (`?scope=user:email,gist` works too); an allowed parameter is sent to GitHub
+  space-separated, as GitHub documents it.
+
+  `allowed_scopes: :any` accepts any `scope` parameter, as earlier versions
+  did. See `Ueberauth.Strategy.Helpers.request_scope/3`.
+
+  ### Email
+
+  `info.email` is only set to an address that GitHub marks as verified in
+  `GET /user/emails`, which needs the `user:email` (or `user`) scope. The
+  verified primary address is preferred; the public profile email is used only
+  when the emails list shows it as verified. Without access to the emails list,
+  `info.email` is `nil`, because GitHub does not document that the profile email
+  is verified. The full list, with each address's `verified` and `primary`
+  flags, is in `extra.raw_info.user["emails"]`.
+
+  With `allow_private_emails: true`, a user without a verified address gets
+  GitHub's `id+login@users.noreply.github.com` address instead of `nil`.
   """
   use Ueberauth.Strategy,
     uid_field: :id,
-    default_scope: "",
+    default_scope: "user:email",
     send_redirect_uri: true,
     oauth2_module: Ueberauth.Strategy.Github.OAuth
 
@@ -84,10 +121,10 @@ defmodule Ueberauth.Strategy.Github do
   @doc """
   Handles the initial redirect to the github authentication page.
 
-  To customize the scope (permissions) that are requested by github include
-  them as part of your url:
-
-      "/auth/github?scope=user,public_repo,gist"
+  The requested scope (permissions) is the `default_scope` option. A `scope`
+  request parameter, as in `"/auth/github?scope=user%20public_repo%20gist"`, is
+  ignored unless the `allowed_scopes` option allows it; see "Allowed scopes"
+  in the module documentation.
   """
 
   def handle_request!(conn) do
@@ -108,16 +145,20 @@ defmodule Ueberauth.Strategy.Github do
   `ueberauth_failure` struct. Otherwise the information returned from Github is
   returned in the `Ueberauth.Auth` struct.
   """
-  def handle_callback!(%Plug.Conn{params: %{"code" => code}} = conn) do
-    module = option(conn, :oauth2_module)
-    token = apply(module, :get_token!, [[code: code]])
+  def handle_callback!(%Plug.Conn{params: %{"code" => code}} = conn) when is_binary(code) do
+    case fetch_token(conn, code) do
+      {:ok, %OAuth2.AccessToken{access_token: nil} = token} ->
+        set_errors!(conn, [
+          error(token.other_params["error"], token.other_params["error_description"])
+        ])
 
-    if token.access_token == nil do
-      set_errors!(conn, [
-        error(token.other_params["error"], token.other_params["error_description"])
-      ])
-    else
-      fetch_user(conn, token)
+      {:ok, token} ->
+        conn
+        |> fetch_user(token)
+        |> require_uid_email()
+
+      :error ->
+        set_errors!(conn, [error("OAuth2", "Failed to obtain an access token")])
     end
   end
 
@@ -169,13 +210,12 @@ defmodule Ueberauth.Strategy.Github do
   """
   def info(conn) do
     user = conn.private.github_user
-    allow_private_emails = Keyword.get(options(conn), :allow_private_emails, false)
 
     %Info{
       name: user["name"],
       description: user["bio"],
       nickname: user["login"],
-      email: maybe_fetch_email(user, allow_private_emails),
+      email: email(conn, user),
       location: user["location"],
       image: user["avatar_url"],
       urls: %{
@@ -210,31 +250,61 @@ defmodule Ueberauth.Strategy.Github do
   end
 
   defp fetch_uid("email", conn) do
-    # private email will not be available as :email and must be fetched
-    allow_private_emails = Keyword.get(options(conn), :allow_private_emails, false)
-    fetch_email!(conn.private.github_user.user, allow_private_emails)
+    email(conn, conn.private.github_user)
   end
 
   defp fetch_uid(field, conn) do
     conn.private.github_user[field]
   end
 
-  defp fetch_email!(user, allow_private_emails) do
-    maybe_fetch_email(user, allow_private_emails) ||
-      raise "Unable to access the user's email address"
+  # With uid_field: :email there is no uid without an email, so fail the
+  # callback here rather than raise later when the uid is read.
+  defp require_uid_email(%Plug.Conn{private: %{github_user: user}} = conn) when is_map(user) do
+    if uid_field_email?(conn) and is_nil(email(conn, user)) do
+      set_errors!(conn, [error("missing_email", "No verified email address is available")])
+    else
+      conn
+    end
+  end
+
+  defp require_uid_email(conn), do: conn
+
+  defp uid_field_email?(conn) do
+    conn |> option(:uid_field) |> to_string() == "email"
+  end
+
+  defp email(conn, user) do
+    allow_private_emails = Keyword.get(options(conn), :allow_private_emails, false)
+    maybe_fetch_email(user, allow_private_emails)
   end
 
   defp maybe_fetch_email(user, allow_private_emails) do
-    user["email"] ||
-      maybe_get_primary_email(user) ||
-      maybe_get_private_email(user, allow_private_emails)
+    verified_email(user) || maybe_get_private_email(user, allow_private_emails)
   end
 
-  defp maybe_get_primary_email(user) do
-    if user["emails"] && !Enum.empty?(user["emails"]) do
-      Enum.find(user["emails"], & &1["primary"])["email"]
-    end
+  # Only addresses GitHub marks as verified in /user/emails are trusted. The
+  # profile email from /user is not documented to be verified, so it is used
+  # only when the emails list confirms it.
+  defp verified_email(user) do
+    verified = verified_emails(user["emails"])
+    primary_email(verified) || profile_email(user["email"], verified)
   end
+
+  defp verified_emails(emails) when is_list(emails) do
+    for %{"email" => email, "verified" => true} = entry <- emails, is_binary(email), do: entry
+  end
+
+  defp verified_emails(_emails), do: []
+
+  defp primary_email(verified) do
+    Enum.find_value(verified, fn entry -> entry["primary"] == true && entry["email"] end)
+  end
+
+  defp profile_email(email, verified) when is_binary(email) do
+    if Enum.any?(verified, &(&1["email"] == email)), do: email
+  end
+
+  defp profile_email(_email, _verified), do: nil
 
   defp maybe_get_private_email(user, allow_private_emails) do
     if allow_private_emails do
@@ -242,25 +312,25 @@ defmodule Ueberauth.Strategy.Github do
     end
   end
 
+  defp fetch_token(conn, code) do
+    module = option(conn, :oauth2_module)
+    {:ok, apply(module, :get_token!, [[code: code]])}
+  rescue
+    # The error can carry the token endpoint's response headers and body, so
+    # it is not copied into the failure.
+    OAuth2.Error -> :error
+  end
+
   defp fetch_user(conn, token) do
     conn = put_private(conn, :github_token, token)
-    # Will be better with Elixir 1.3 with/else
+
     case Ueberauth.Strategy.Github.OAuth.get(token, "/user") do
       {:ok, %OAuth2.Response{status_code: 401, body: _body}} ->
         set_errors!(conn, [error("token", "unauthorized")])
 
       {:ok, %OAuth2.Response{status_code: status_code, body: user}}
-      when status_code in 200..399 ->
-        case Ueberauth.Strategy.Github.OAuth.get(token, "/user/emails") do
-          {:ok, %OAuth2.Response{status_code: status_code, body: emails}}
-          when status_code in 200..399 ->
-            user = Map.put(user, "emails", emails)
-            put_private(conn, :github_user, user)
-
-          # Continue on as before
-          {:error, _} ->
-            put_private(conn, :github_user, user)
-        end
+      when status_code in 200..399 and is_map(user) ->
+        fetch_emails(conn, token, user)
 
       {:error, %OAuth2.Error{reason: reason}} ->
         set_errors!(conn, [error("OAuth2", reason)])
@@ -268,8 +338,35 @@ defmodule Ueberauth.Strategy.Github do
       {:error, %OAuth2.Response{body: %{"message" => reason}}} ->
         set_errors!(conn, [error("OAuth2", reason)])
 
-      {:error, _} ->
+      _other ->
         set_errors!(conn, [error("OAuth2", "unknown error")])
+    end
+  end
+
+  defp fetch_emails(conn, token, user) do
+    case Ueberauth.Strategy.Github.OAuth.get(token, "/user/emails") do
+      {:ok, %OAuth2.Response{status_code: status_code, body: emails}}
+      when status_code in 200..399 and is_list(emails) ->
+        put_private(conn, :github_user, Map.put(user, "emails", emails))
+
+      # Without the user:email scope the request fails; continue without emails.
+      {:error, _reason} ->
+        put_private(conn, :github_user, user)
+
+      _other ->
+        set_errors!(conn, [error("OAuth2", "unexpected response from the emails endpoint")])
+    end
+  end
+
+  # Ueberauth.Strategy.Helpers.request_scope/3 is not in ueberauth 0.11. With
+  # that core the scope request param is ignored and the default is used.
+  defp request_scope_or_default(conn, default, separator) do
+    helpers = Ueberauth.Strategy.Helpers
+
+    if Code.ensure_loaded?(helpers) and function_exported?(helpers, :request_scope, 3) do
+      helpers.request_scope(conn, default, separator)
+    else
+      default
     end
   end
 
@@ -277,10 +374,10 @@ defmodule Ueberauth.Strategy.Github do
     Keyword.get(options(conn), key, Keyword.get(default_options(), key))
   end
 
+  # GitHub documents `scope` as space-separated and also accepts commas.
   defp with_scopes(opts, conn) do
-    scopes = conn.params["scope"] || option(conn, :default_scope)
-
-    opts |> Keyword.put(:scope, scopes)
+    scopes = request_scope_or_default(conn, option(conn, :default_scope), [" ", ","])
+    Keyword.put(opts, :scope, scopes)
   end
 
   defp with_redirect_uri(opts, conn) do

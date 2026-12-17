@@ -66,8 +66,7 @@ defmodule Ueberauth.Strategy.Github.OAuth do
 
   def get(token, url, headers \\ [], opts \\ []) do
     [token: token]
-    |> client
-    |> put_param("client_secret", client().client_secret)
+    |> client()
     |> OAuth2.Client.get(url, headers, opts)
   end
 

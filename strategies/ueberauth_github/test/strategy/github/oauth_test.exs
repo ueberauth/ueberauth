@@ -159,7 +159,7 @@ defmodule Ueberauth.Strategy.Github.OAuthTest do
   end
 
   describe "get/4" do
-    test "sends the client secret as a param with the token's request" do
+    test "makes the request with the token and without the client secret" do
       token = OAuth2.AccessToken.new("tok")
 
       with_mock OAuth2.Client, [:passthrough],
@@ -168,7 +168,7 @@ defmodule Ueberauth.Strategy.Github.OAuthTest do
                  OAuth.get(token, "/user", [{"x", "y"}], timeout: 1)
 
         assert client.token == token
-        assert client.params["client_secret"] == "client_secret"
+        refute Map.has_key?(client.params, "client_secret")
       end
     end
   end

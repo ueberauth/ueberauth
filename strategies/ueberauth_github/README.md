@@ -83,19 +83,15 @@ Depending on the configured url you can initiate the request through:
 
     /auth/github
 
-Or with options:
-
-    /auth/github?scope=user,public_repo
-
-By default the requested scope is `"user,public\_repo"`. This provides both read
-and write access to the GitHub user profile details and public repos. For a
-read-only scope, either use `"user:email"` or an empty scope `""`. Empty scope
-will only request minimum public information which even excludes user's email address
-which results in a `nil` for `email` inside returned `%Ueberauth.Auth.Info{}`.
+By default the requested scope is `"user:email"`, which grants read access to
+the user's email addresses so that a verified address can be returned (see
+[Email Addresses](#email-addresses)). To request only public information, set
+`default_scope: ""`. GitHub then does not share the user's email addresses, so
+`email` in the returned `%Ueberauth.Auth.Info{}` is `nil` (or the noreply
+address with `allow_private_emails: true`).
 See more at [GitHub's OAuth Documentation](https://developer.github.com/apps/building-integrations/setting-up-and-registering-oauth-apps/about-scopes-for-oauth-apps/).
 
-Scope can be configured either explicitly as a `scope` query value on the
-request path or in your configuration:
+Scope is configured in your configuration:
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -103,6 +99,25 @@ config :ueberauth, Ueberauth,
     github: {Ueberauth.Strategy.Github, [default_scope: "user,public_repo,notifications"]}
   ]
 ```
+
+A `scope` query value on the request path (`/auth/github?scope=user:email%20public_repo`)
+is ignored unless you allow it, because anyone can put it in a sign-in link and
+make users grant broader access than your app needs. To let requests choose
+from a set of scopes, list them in `allowed_scopes`; a request asking for any
+other scope gets `default_scope`:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    github: {Ueberauth.Strategy.Github, [allowed_scopes: ["user:email", "public_repo"]]}
+  ]
+```
+
+Scopes in the query value may be separated by spaces or commas
+(`?scope=user:email,public_repo` works too); an allowed value is sent to GitHub
+space-separated, as GitHub documents it.
+
+`allowed_scopes: :any` accepts any `scope` query value, as earlier versions did. With ueberauth 0.11, which has no `Ueberauth.Strategy.Helpers.request_scope/3`, the `scope` query value is always ignored and `allowed_scopes` has no effect.
 
 It is also possible to disable the sending of the `redirect_uri` to GitHub.
 This is particularly useful when your production application sits behind a
@@ -121,12 +136,32 @@ config :ueberauth, Ueberauth,
   ]
 ```
 
+## Email Addresses
+
+`email` in `%Ueberauth.Auth.Info{}` is only ever an address that GitHub reports
+as verified in its [list of the user's email addresses](https://docs.github.com/en/rest/users/emails#list-email-addresses-for-the-authenticated-user).
+Reading that list needs the `user:email` (or `user`) scope.
+
+- The verified primary address is used first.
+- Otherwise the public profile email is used, but only if the list shows it as
+  verified.
+- Otherwise `email` is `nil`. This includes the case where the list cannot be
+  read, for example without the `user:email` scope: GitHub does not document
+  that the public profile email is verified, so it is not used on its own.
+
+The full list, including each address's `verified` and `primary` flags, is in
+`auth.extra.raw_info.user["emails"]` when GitHub returned it.
+
+Earlier versions returned the public profile email or the primary address
+without checking whether GitHub had verified it. Do not find or link accounts by
+an email address that the provider has not verified.
+
 ## Private Emails
 
 GitHub now allows you to keep your email address private. If you don't mind
 that you won't know a users email address you can specify
-`allow_private_emails`. This will set the users email as
-`id+username@users.noreply.github.com`.
+`allow_private_emails`. When no verified address is available, this will set
+the users email as `id+username@users.noreply.github.com`.
 
 ```elixir
 config :ueberauth, Ueberauth,
