@@ -6,18 +6,20 @@ on:
       - 'main'
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       paths_released: ${{ steps.release.outputs.paths_released }}
     steps:
       - name: Run Release Please
         id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -31,7 +33,11 @@ jobs:
       fail-fast: false
       matrix:
         path: ${{ fromJSON(needs.release-please.outputs.paths_released) }}
+    # A called workflow gets at most the caller's permissions, so id-token
+    # must be granted here for release.yml's Workload Identity exchange.
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/release.yml
     with:
       path: ${{ matrix.path }}
-    secrets: inherit

@@ -9,19 +9,30 @@ on:
         description: Package directory to publish ("." for ueberauth itself)
         type: string
         required: true
-    secrets:
-      HEX_API_KEY:
-        required: true
+
+permissions:
+  contents: read
 
 jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
+    # Publishing uses Hex Workload Identity: `mix hex.publish` exchanges this
+    # job's GitHub OIDC token for a short-lived token for one package. Each
+    # package's workload identity on hex.pm names this repository and the `hex`
+    # environment, whose required reviewers gate every publish. No Hex API key
+    # is stored in GitHub.
+    environment: hex
+    permissions:
+      contents: read
+      id-token: write
     env:
       # Strategies depend on the published ueberauth instead of the in-repo path.
       HEX_PUBLISH: "1"
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
 
     # Manually published releases are mapped to a package by their tag:
     # `vX.Y.Z` is ueberauth, `ueberauth_<name>-vX.Y.Z` is strategies/ueberauth_<name>.
@@ -42,11 +53,12 @@ jobs:
         echo "path=$path" >> "$GITHUB_OUTPUT"
 
     - name: Set up Elixir
-      uses: erlef/setup-beam@v1
+      uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
       with:
         version-file: .tool-versions
         version-type: strict
 
+    # Workload Identity needs Hex >= 2.7 (installed below) and OTP >= 27.
     - name: Install dependencies
       working-directory: ${{ steps.package.outputs.path }}
       run: |
@@ -56,6 +68,5 @@ jobs:
 
     - name: Run Hex Publish
       working-directory: ${{ steps.package.outputs.path }}
+      # No HEX_API_KEY: with a key present, Hex publishes with the key instead.
       run: mix hex.publish --yes
-      env:
-        HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
