@@ -1,9 +1,43 @@
 defmodule Ueberauth.Strategy.Google do
   @moduledoc """
   Google Strategy for Überauth.
+
+  ## Options
+
+    * `:default_scope` - the scopes to request, separated by spaces. Defaults
+      to `"email"`.
+
+    * `:allowed_scopes` - the `scope` request parameter
+      (`/auth/google?scope=email%20profile`) is ignored by default, because
+      anyone can put it in a sign-in link. Set a list such as
+      `["email", "profile"]` to accept a parameter whose scopes are all in the
+      list (any other request gets `:default_scope`), or `:any` to accept any
+      value, as earlier versions did. See
+      `Ueberauth.Strategy.Helpers.request_scope/3`.
+
+    * `:hd` - restricts sign-in to a Google Workspace hosted domain, such as
+      `"example.com"`. The value is sent to Google as a hint and is enforced at
+      the callback: the callback fails with the `"invalid_hd"` error unless the
+      userinfo `hd` claim equals it exactly (the comparison is case-sensitive).
+      Use `"*"` to allow any Workspace account (any non-empty `hd` claim).
+      Defaults to `nil`, which allows any Google account; only `nil` disables
+      the check.
+
+    * `:allow_unverified_email` - by default `info.email` is `nil` unless
+      Google reports the address as verified (`email_verified`). Verified only
+      means the user controlled the address when Google checked it; Google warns
+      the address may not be unique to an account and could change over time, so key
+      accounts on the uid (Google's `sub` claim, the default `:uid_field`)
+      rather than on the email. Set to `true` to always report the address,
+      for example when you only display it. The same check applies to the uid
+      when `uid_field: :email` is set: the callback fails with the
+      `"missing_email"` error if there is no address that passes it.
+      `extra.raw_info.user` always holds the full userinfo response, including
+      `email_verified`. Defaults to `false`.
   """
 
   use Ueberauth.Strategy,
+    allow_unverified_email: false,
     uid_field: :sub,
     default_scope: "email",
     hd: nil,
@@ -17,29 +51,14 @@ defmodule Ueberauth.Strategy.Google do
   Handles initial request for Google authentication.
   """
   def handle_request!(conn) do
-    scopes = conn.params["scope"] || option(conn, :default_scope)
-
-    params =
-      [scope: scopes]
-      |> with_optional(:hd, conn)
-      |> with_optional(:prompt, conn)
-      |> with_optional(:access_type, conn)
-      |> with_optional(:login_hint, conn)
-      |> with_optional(:include_granted_scopes, conn)
-      |> with_param(:access_type, conn)
-      |> with_param(:prompt, conn)
-      |> with_param(:login_hint, conn)
-      |> with_param(:hl, conn)
-      |> with_state_param(conn)
-
-    opts = oauth_client_options_from_conn(conn)
-    redirect!(conn, Ueberauth.Strategy.Google.OAuth.authorize_url!(params, opts))
+    scopes = request_scope_or_default(conn, option(conn, :default_scope), " ")
+    redirect_to_authorize_url(conn, scopes)
   end
 
   @doc """
   Handles the callback from Google.
   """
-  def handle_callback!(%Plug.Conn{params: %{"code" => code}} = conn) do
+  def handle_callback!(%Plug.Conn{params: %{"code" => code}} = conn) when is_binary(code) do
     params = [code: code]
     opts = oauth_client_options_from_conn(conn)
 
@@ -52,7 +71,10 @@ defmodule Ueberauth.Strategy.Google do
     end
   end
 
-  @doc false
+  def handle_callback!(%Plug.Conn{params: %{"code" => _code}} = conn) do
+    set_errors!(conn, [error("invalid_code", "Code must be a string")])
+  end
+
   def handle_callback!(conn) do
     set_errors!(conn, [error("missing_code", "No code received")])
   end
@@ -66,14 +88,18 @@ defmodule Ueberauth.Strategy.Google do
 
   @doc """
   Fetches the uid field from the response.
+
+  With `uid_field: :email` the uid is the email address only if it passes
+  the same verification check as `info.email` (see `:allow_unverified_email`);
+  otherwise the callback fails with the `"missing_email"` error.
   """
   def uid(conn) do
-    uid_field =
-      conn
-      |> option(:uid_field)
-      |> to_string
+    user = conn.private.google_user
 
-    conn.private.google_user[uid_field]
+    case uid_field(conn) do
+      "email" -> email(conn, user)
+      uid_field -> user[uid_field]
+    end
   end
 
   @doc """
@@ -101,7 +127,7 @@ defmodule Ueberauth.Strategy.Google do
     user = conn.private.google_user
 
     %Info{
-      email: user["email"],
+      email: email(conn, user),
       first_name: user["given_name"],
       image: user["picture"],
       last_name: user["family_name"],
@@ -134,20 +160,73 @@ defmodule Ueberauth.Strategy.Google do
     resp = Ueberauth.Strategy.Google.OAuth.get(token, get_userinfo_endpoint(conn))
 
     case resp do
-      {:ok, %OAuth2.Response{status_code: 401, body: body}} ->
-        set_errors!(conn, [error("token", "unauthorized" <> body)])
-
       {:ok, %OAuth2.Response{status_code: status_code, body: user}}
-      when status_code in 200..399 ->
-        put_private(conn, :google_user, user)
+      when status_code in 200..399 and is_map(user) ->
+        put_user(conn, user)
+
+      {_, %OAuth2.Response{status_code: 401}} ->
+        set_errors!(conn, [error("token", "unauthorized")])
 
       {:error, %OAuth2.Response{status_code: status_code}} ->
         set_errors!(conn, [error("OAuth2", status_code)])
 
       {:error, %OAuth2.Error{reason: reason}} ->
         set_errors!(conn, [error("OAuth2", reason)])
+
+      _ ->
+        set_errors!(conn, [error("OAuth2", "Unexpected userinfo response")])
     end
   end
+
+  defp redirect_to_authorize_url(conn, scopes) do
+    params =
+      [scope: scopes]
+      |> with_optional(:hd, conn)
+      |> with_optional(:prompt, conn)
+      |> with_optional(:access_type, conn)
+      |> with_optional(:login_hint, conn)
+      |> with_optional(:include_granted_scopes, conn)
+      |> with_param(:access_type, conn)
+      |> with_param(:prompt, conn)
+      |> with_param(:login_hint, conn)
+      |> with_param(:hl, conn)
+      |> with_state_param(conn)
+
+    opts = oauth_client_options_from_conn(conn)
+    redirect!(conn, Ueberauth.Strategy.Google.OAuth.authorize_url!(params, opts))
+  end
+
+  defp email(conn, user) do
+    if option(conn, :allow_unverified_email) == true or email_verified?(user["email_verified"]) do
+      user["email"]
+    end
+  end
+
+  # Google returns a boolean; accept the string form defensively.
+  defp email_verified?(true), do: true
+  defp email_verified?("true"), do: true
+  defp email_verified?(_), do: false
+
+  defp put_user(conn, user) do
+    cond do
+      not hosted_domain_allowed?(option(conn, :hd), user["hd"]) ->
+        set_errors!(conn, [error("invalid_hd", "The account does not belong to the allowed hosted domain")])
+
+      uid_field(conn) == "email" and is_nil(email(conn, user)) ->
+        set_errors!(conn, [error("missing_email", "Google returned no verified email address to use as the uid")])
+
+      true ->
+        put_private(conn, :google_user, user)
+    end
+  end
+
+  defp uid_field(conn), do: conn |> option(:uid_field) |> to_string()
+
+  # `hd` is only a hint to Google's account chooser, so the claim in the
+  # userinfo response must be checked. "*" allows any Google Workspace account.
+  defp hosted_domain_allowed?(nil, _claim), do: true
+  defp hosted_domain_allowed?("*", claim), do: is_binary(claim) and claim != ""
+  defp hosted_domain_allowed?(expected, claim), do: claim == expected
 
   defp get_userinfo_endpoint(conn) do
     case option(conn, :userinfo_endpoint) do
@@ -162,8 +241,12 @@ defmodule Ueberauth.Strategy.Google do
     end
   end
 
+  # Only string values are forwarded; others (such as `?hl[]=x`) are ignored.
   defp with_param(opts, key, conn) do
-    if value = conn.params[to_string(key)], do: Keyword.put(opts, key, value), else: opts
+    case conn.params[to_string(key)] do
+      value when is_binary(value) -> Keyword.put(opts, key, value)
+      _ -> opts
+    end
   end
 
   defp with_optional(opts, key, conn) do
@@ -178,6 +261,18 @@ defmodule Ueberauth.Strategy.Google do
       {nil, _} -> base_options
       {_, nil} -> base_options
       {id, secret} -> [client_id: id, client_secret: secret] ++ base_options
+    end
+  end
+
+  # Ueberauth.Strategy.Helpers.request_scope/3 is not in ueberauth 0.11. With
+  # that core the scope request param is ignored and the default is used.
+  defp request_scope_or_default(conn, default, separator) do
+    helpers = Ueberauth.Strategy.Helpers
+
+    if Code.ensure_loaded?(helpers) and function_exported?(helpers, :request_scope, 3) do
+      helpers.request_scope(conn, default, separator)
+    else
+      default
     end
   end
 

@@ -46,16 +46,36 @@ defmodule Ueberauth.Strategy.GoogleTest do
   def oauth2_get_token(client, code: "success_code"), do: token(client, "success_token")
   def oauth2_get_token(client, code: "uid_code"), do: token(client, "uid_token")
   def oauth2_get_token(client, code: "userinfo_code"), do: token(client, "userinfo_token")
+  def oauth2_get_token(client, code: "hd_code"), do: token(client, "hd_token")
+  def oauth2_get_token(client, code: "no_hd_code"), do: token(client, "no_hd_token")
+  def oauth2_get_token(client, code: "email_" <> verified), do: token(client, "email_" <> verified)
   def oauth2_get_token(_client, code: "oauth2_error"), do: {:error, %OAuth2.Error{reason: :timeout}}
 
   def oauth2_get_token(_client, code: "error_response"),
     do: {:error, %OAuth2.Response{body: %{"error" => "some error", "error_description" => "something went wrong"}}}
 
+  def oauth2_get_token(_client, code: "transport_error"),
+    do: {:error, %OAuth2.Error{reason: {:tls_alert, ~c"handshake failure"}}}
+
+  def oauth2_get_token(_client, code: "non_map_error_body"),
+    do: {:error, %OAuth2.Response{status_code: 502, body: "Bad Gateway"}}
+
+  def oauth2_get_token(client, code: "no_access_token"),
+    do: {:ok, %{client | token: OAuth2.AccessToken.new(%{"token_type" => "Bearer"})}}
+
+  def oauth2_get_token(client, code: "userinfo_" <> _ = code), do: token(client, code)
+
   def oauth2_get_token(_client, code: "error_response_no_description"),
     do: {:error, %OAuth2.Response{body: %{"error" => "internal_failure"}}}
 
   def oauth2_get(%{token: %{access_token: "success_token"}}, _url, _, _),
-    do: response(%{"sub" => "1234_fred", "name" => "Fred Jones", "email" => "fred_jones@example.com"})
+    do:
+      response(%{
+        "sub" => "1234_fred",
+        "name" => "Fred Jones",
+        "email" => "fred_jones@example.com",
+        "email_verified" => true
+      })
 
   def oauth2_get(%{token: %{access_token: "uid_token"}}, _url, _, _),
     do: response(%{"uid_field" => "1234_daphne", "name" => "Daphne Blake"})
@@ -68,6 +88,33 @@ defmodule Ueberauth.Strategy.GoogleTest do
 
   def oauth2_get(%{token: %{access_token: "userinfo_token"}}, "example.com/scooby", _, _),
     do: response(%{"sub" => "1234_scooby", "name" => "Scooby Doo"})
+
+  def oauth2_get(%{token: %{access_token: "hd_token"}}, _url, _, _),
+    do: response(%{"sub" => "1234_fred", "name" => "Fred Jones", "hd" => "example.com"})
+
+  def oauth2_get(%{token: %{access_token: "no_hd_token"}}, _url, _, _),
+    do: response(%{"sub" => "1234_fred", "name" => "Fred Jones"})
+
+  def oauth2_get(%{token: %{access_token: "userinfo_401"}}, _url, _, _),
+    do: response(%{"error" => %{"code" => 401, "message" => "Invalid Credentials"}}, 401)
+
+  def oauth2_get(%{token: %{access_token: "userinfo_non_map"}}, _url, _, _), do: response("<html></html>")
+
+  def oauth2_get(%{token: %{access_token: "email_" <> verified}}, _url, _, _) do
+    user = %{"sub" => "1234_fred", "email" => "fred_jones@example.com"}
+
+    case verified do
+      "missing" -> response(user)
+      "absent" -> response(%{"sub" => "1234_fred", "email_verified" => true})
+      "string_true" -> response(Map.put(user, "email_verified", "true"))
+      "false" -> response(Map.put(user, "email_verified", false))
+    end
+  end
+
+  defp redirect_query(conn) do
+    [location] = get_resp_header(conn, "location")
+    location |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+  end
 
   defp set_csrf_cookies(conn, csrf_conn) do
     conn
@@ -98,6 +145,29 @@ defmodule Ueberauth.Strategy.GoogleTest do
              "hd" => "example.com",
              "hl" => "es"
            } = Plug.Conn.Query.decode(redirect_uri.query)
+  end
+
+  describe "scope request param" do
+    test "is ignored by default" do
+      conn = test_conn(:get, "/auth/google", %{scope: "email https://mail.google.com/"})
+
+      assert %{"scope" => "email"} =
+               conn |> Ueberauth.call(Ueberauth.init([])) |> redirect_query()
+    end
+
+    test "is used when allowed" do
+      conn = test_conn(:get, "/auth/google", %{scope: "email profile"})
+      routes = set_options(Ueberauth.routes(), conn, allowed_scopes: ["email", "profile"])
+
+      assert %{"scope" => "email profile"} = conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "falls back to the default scope when a scope is not allowed" do
+      conn = test_conn(:get, "/auth/google", %{scope: "email https://mail.google.com/"})
+      routes = set_options(Ueberauth.routes(), conn, allowed_scopes: ["email", "profile"])
+
+      assert %{"scope" => "email"} = conn |> Ueberauth.call(routes) |> redirect_query()
+    end
   end
 
   test "handle_callback! assigns required fields on successful auth", %{csrf_state: csrf_state, csrf_conn: csrf_conn} do
@@ -178,7 +248,182 @@ defmodule Ueberauth.Strategy.GoogleTest do
     assert redirect_uri.query =~ "state="
   end
 
+  describe "hosted domain" do
+    setup %{csrf_state: csrf_state, csrf_conn: csrf_conn} do
+      callback = fn code, hd ->
+        conn =
+          :get
+          |> test_conn("/auth/google/callback", %{code: code, state: csrf_state})
+          |> set_csrf_cookies(csrf_conn)
+
+        routes = set_options(Ueberauth.routes(), conn, hd: hd)
+        Ueberauth.call(conn, routes)
+      end
+
+      {:ok, callback: callback}
+    end
+
+    test "allows an account whose hd claim matches", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback.("hd_code", "example.com")
+      assert auth.uid == "1234_fred"
+      assert auth.info.urls.website == "example.com"
+    end
+
+    test "rejects an account whose hd claim differs", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = callback.("hd_code", "other.example")
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_hd"}] = failure.errors
+    end
+
+    test "rejects an account without an hd claim", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = callback.("no_hd_code", "example.com")
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_hd"}] = failure.errors
+    end
+
+    test "\"*\" allows any account with an hd claim", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback.("hd_code", "*")
+      assert auth.uid == "1234_fred"
+    end
+
+    test "\"*\" rejects an account without an hd claim", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} = callback.("no_hd_code", "*")
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_hd"}] = failure.errors
+    end
+
+    test "allows any account when hd is not set", %{callback: callback} do
+      assert %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback.("no_hd_code", nil)
+      assert auth.uid == "1234_fred"
+    end
+  end
+
+  describe "email verification" do
+    setup %{csrf_state: csrf_state, csrf_conn: csrf_conn} do
+      callback = fn code, options ->
+        conn =
+          :get
+          |> test_conn("/auth/google/callback", %{code: code, state: csrf_state})
+          |> set_csrf_cookies(csrf_conn)
+
+        routes = set_options(Ueberauth.routes(), conn, options)
+        Ueberauth.call(conn, routes)
+      end
+
+      auth = fn code, options ->
+        %Plug.Conn{assigns: %{ueberauth_auth: auth}} = callback.(code, options)
+        auth
+      end
+
+      errors = fn code, options ->
+        %Plug.Conn{assigns: %{ueberauth_failure: failure}} = callback.(code, options)
+        failure.errors
+      end
+
+      {:ok, callback: auth, errors: errors}
+    end
+
+    test "reports an email that is not verified as nil", %{callback: callback} do
+      auth = callback.("email_false", [])
+      assert auth.info.email == nil
+      assert auth.extra.raw_info.user["email"] == "fred_jones@example.com"
+    end
+
+    test "reports an email without email_verified as nil", %{callback: callback} do
+      assert callback.("email_missing", []).info.email == nil
+    end
+
+    test "accepts email_verified as the string \"true\"", %{callback: callback} do
+      assert callback.("email_string_true", []).info.email == "fred_jones@example.com"
+    end
+
+    test "uid_field :email uses a verified email as the uid", %{callback: callback} do
+      assert callback.("email_string_true", uid_field: :email).uid == "fred_jones@example.com"
+    end
+
+    test "uid_field :email fails the callback for an unverified email", %{errors: errors} do
+      assert [%Ueberauth.Failure.Error{message_key: "missing_email"}] = errors.("email_false", uid_field: :email)
+    end
+
+    test "uid_field :email fails the callback when there is no email", %{errors: errors} do
+      assert [%Ueberauth.Failure.Error{message_key: "missing_email"}] =
+               errors.("email_absent", uid_field: :email, allow_unverified_email: true)
+    end
+
+    test "uid_field :email honours allow_unverified_email: true", %{callback: callback} do
+      auth = callback.("email_false", uid_field: :email, allow_unverified_email: true)
+      assert auth.uid == "fred_jones@example.com"
+    end
+
+    test "allow_unverified_email values other than true do not opt out", %{callback: callback} do
+      assert callback.("email_false", allow_unverified_email: nil).info.email == nil
+      assert callback.("email_false", allow_unverified_email: "true").info.email == nil
+    end
+
+    test "allow_unverified_email: true reports an unverified email", %{callback: callback} do
+      assert callback.("email_false", allow_unverified_email: true).info.email == "fred_jones@example.com"
+    end
+  end
+
   describe "error handling" do
+    setup %{csrf_state: csrf_state, csrf_conn: csrf_conn} do
+      callback = fn params ->
+        conn =
+          :get
+          |> test_conn("/auth/google/callback", Map.put(params, :state, csrf_state))
+          |> set_csrf_cookies(csrf_conn)
+
+        %Plug.Conn{assigns: %{ueberauth_failure: failure}} = Ueberauth.call(conn, Ueberauth.init([]))
+        failure.errors
+      end
+
+      {:ok, callback: callback}
+    end
+
+    test "handle_request! uses the default scope for a scope param that is not a string" do
+      conn = test_conn(:get, "/auth/google", %{"scope" => ["email"]})
+      routes = set_options(Ueberauth.routes(), conn, allowed_scopes: :any)
+
+      assert %{"scope" => "email"} = conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "handle_request! ignores optional params that are not strings" do
+      conn = test_conn(:get, "/auth/google", %{"hl" => ["es"]})
+      resp = Ueberauth.call(conn, Ueberauth.init([]))
+
+      assert resp.status == 302
+      assert [location] = get_resp_header(resp, "location")
+      refute location =~ "hl="
+    end
+
+    test "handle_callback! fails on a code param that is not a string", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "invalid_code"}] = callback.(%{"code" => ["x"]})
+    end
+
+    test "handle_callback! handles a transport error that is not an atom", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "error", message: message}] =
+               callback.(%{code: "transport_error"})
+
+      assert message =~ "tls_alert"
+    end
+
+    test "handle_callback! handles a token error with a body that is not a map", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "error", message: "No access token received"}] =
+               callback.(%{code: "non_map_error_body"})
+    end
+
+    test "handle_callback! handles a token response without access_token or error", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "error", message: "No access token received"}] =
+               callback.(%{code: "no_access_token"})
+    end
+
+    test "handle_callback! handles a 401 userinfo response with a map body", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "token", message: "unauthorized"}] =
+               callback.(%{code: "userinfo_401"})
+    end
+
+    test "handle_callback! handles a userinfo response that is not a map", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "OAuth2", message: "Unexpected userinfo response"}] =
+               callback.(%{code: "userinfo_non_map"})
+    end
+
     test "handle_callback! handles Oauth2.Error", %{csrf_state: csrf_state, csrf_conn: csrf_conn} do
       conn =
         test_conn(:get, "/auth/google/callback", %{code: "oauth2_error", state: csrf_state})

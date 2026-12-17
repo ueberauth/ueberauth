@@ -50,22 +50,19 @@ defmodule Ueberauth.Strategy.Google.OAuth do
   def get(token, url, headers \\ [], opts \\ []) do
     [token: token]
     |> client
-    |> put_param("client_secret", client().client_secret)
     |> OAuth2.Client.get(url, headers, opts)
   end
 
   def get_access_token(params \\ [], opts \\ []) do
     case opts |> client |> OAuth2.Client.get_token(params) do
-      {:error, %OAuth2.Response{body: %{"error" => error}} = response} ->
-        description = Map.get(response.body, "error_description", "")
-        {:error, {error, description}}
+      {:error, %OAuth2.Response{body: body}} ->
+        token_error(body)
 
       {:error, %OAuth2.Error{reason: reason}} ->
-        {:error, {"error", to_string(reason)}}
+        {:error, {"error", reason_to_string(reason)}}
 
       {:ok, %OAuth2.Client{token: %{access_token: nil} = token}} ->
-        %{"error" => error, "error_description" => description} = token.other_params
-        {:error, {error, description}}
+        token_error(token.other_params)
 
       {:ok, %OAuth2.Client{token: token}} ->
         {:ok, token}
@@ -84,6 +81,15 @@ defmodule Ueberauth.Strategy.Google.OAuth do
     |> put_header("Accept", "application/json")
     |> OAuth2.Strategy.AuthCode.get_token(params, headers)
   end
+
+  defp token_error(%{"error" => error} = body) do
+    {:error, {error, Map.get(body, "error_description", "")}}
+  end
+
+  defp token_error(_body), do: {:error, {"error", "No access token received"}}
+
+  defp reason_to_string(reason) when is_binary(reason) or is_atom(reason), do: to_string(reason)
+  defp reason_to_string(reason), do: inspect(reason)
 
   defp resolve_values(list) do
     for {key, value} <- list do

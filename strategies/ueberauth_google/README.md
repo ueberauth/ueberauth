@@ -85,11 +85,7 @@ Depending on the configured url you can initiate the request through:
 
     /auth/google
 
-Or with options:
-
-    /auth/google?scope=email%20profile
-
-By default the requested scope is "email". Scope can be configured either explicitly as a `scope` query value on the request path or in your configuration:
+By default the requested scope is "email". Scope is configured in your configuration:
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -98,7 +94,19 @@ config :ueberauth, Ueberauth,
   ]
 ```
 
-You can also pass options such as the `hd` parameter to suggest a particular Google Apps hosted domain (caution, can still be overridden by the user), `prompt` and `access_type` options to request refresh_tokens and offline access (both have to be present), or `include_granted_scopes` parameter to allow [incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth).
+A `scope` query value on the request path (`/auth/google?scope=email%20profile`) is ignored unless you allow it, because anyone can put it in a sign-in link.
+To let requests choose from a set of scopes, list them in `allowed_scopes`; a request asking for any other scope gets `default_scope`:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    google: {Ueberauth.Strategy.Google, [allowed_scopes: ["email", "profile"]]}
+  ]
+```
+
+`allowed_scopes: :any` accepts any `scope` query value, as earlier versions did. With ueberauth 0.11, which has no `Ueberauth.Strategy.Helpers.request_scope/3`, the `scope` query value is always ignored and `allowed_scopes` has no effect.
+
+You can also pass options such as the `hd` parameter to restrict sign-in to a Google Workspace hosted domain, `prompt` and `access_type` options to request refresh_tokens and offline access (both have to be present), or `include_granted_scopes` parameter to allow [incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth).
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -128,7 +136,24 @@ config :ueberauth, Ueberauth,
   ]
 ```
 
-To guard against client-side request modification, it's important to still check the domain in `info.urls[:website]` within the `Ueberauth.Auth` struct if you want to limit sign-in to a specific domain.
+When `hd` is set, it is enforced at the callback: sign-in fails with the `"invalid_hd"` error unless the `hd` claim Google returns for the account equals the configured domain exactly (the comparison is case-sensitive). Set `hd: "*"` to allow any Google Workspace account but no personal Google accounts. Only `hd: nil` (the default) disables the check and lets any Google account sign in.
+
+### Email verification
+
+`info.email` is only set when Google reports the address as verified (the `email_verified` claim). For an unverified address it is `nil`.
+
+A verified address only means the user controlled it when Google verified it. Google warns that the email claim may not be unique to an account and could change over time, and that it should not be used as a unique identifier for a user. Key your user records on `uid`, which by default is Google's `sub` claim (unique among all Google accounts, never reused, and unchanged when the account's email address changes), and treat the email as a convenience for display or contact rather than as the identity to look up or link accounts by.
+
+The same verification applies to `uid` when you set `uid_field: :email`: if there is no verified address, the callback fails with the `"missing_email"` error instead of signing the user in without a uid. For the reasons above, prefer the default `uid_field: :sub`. The full userinfo response, including `email` and `email_verified`, is still available in `extra.raw_info.user`.
+
+If you only display the address and want it even when it is unverified, opt out (this also restores an unverified address as the `uid` with `uid_field: :email`):
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    google: {Ueberauth.Strategy.Google, [allow_unverified_email: true]}
+  ]
+```
 
 ### Callback URL
 
