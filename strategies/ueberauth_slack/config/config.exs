@@ -28,3 +28,12 @@ import Config
 # here (which is why it is important to import them last).
 #
 #     import_config "#{Mix.env}.exs"
+
+config :ueberauth, Ueberauth,
+  providers: [
+    slack: {Ueberauth.Strategy.Slack, []}
+  ]
+
+config :ueberauth, Ueberauth.Strategy.Slack.OAuth,
+  client_id: "client_id",
+  client_secret: "client_secret"
