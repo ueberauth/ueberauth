@@ -3,6 +3,7 @@
   "release-type": "elixir",
   "bump-minor-pre-major": true,
   "separate-pull-requests": true,
+  "always-update": true,
   "packages": {
     ".": {
       "package-name": "ueberauth",
