@@ -133,14 +133,15 @@ defmodule Ueberauth.Strategy.VK do
 
   @doc """
   Fetches the uid field from the response.
+
+  VK returns the email with the access token rather than on the user, so
+  `uid_field: :email` reads it from there.
   """
   def uid(conn) do
-    uid_field =
-      conn
-      |> option(:uid_field)
-      |> to_string
-
-    conn.private.vk_user[uid_field]
+    conn
+    |> option(:uid_field)
+    |> to_string()
+    |> fetch_uid(conn)
   end
 
   @doc """
@@ -205,6 +206,9 @@ defmodule Ueberauth.Strategy.VK do
   defp parse_params(%Plug.Conn{params: %{"code" => code}}) do
     {code, nil}
   end
+
+  defp fetch_uid("email", conn), do: conn.private.vk_token.other_params["email"]
+  defp fetch_uid(field, conn), do: conn.private.vk_user[field]
 
   defp fetch_name(user), do: user["first_name"] <> " " <> user["last_name"]
 
