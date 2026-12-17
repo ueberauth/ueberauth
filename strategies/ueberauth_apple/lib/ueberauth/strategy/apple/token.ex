@@ -1,8 +1,10 @@
 defmodule Ueberauth.Strategy.Apple.Token do
   @apple_issuer "https://appleid.apple.com"
   @public_key_url "https://appleid.apple.com/auth/keys"
-  @default_key_function {__MODULE__, :fetch_public_keys, []}
   @clock_skew_seconds 60
+  @key_cache {__MODULE__, :public_keys}
+  @key_cache_ttl_seconds 60 * 60
+  @key_refetch_interval_seconds 60
 
   @moduledoc """
   Provides helpers for working with Apple-generated tokens.
@@ -29,33 +31,34 @@ defmodule Ueberauth.Strategy.Apple.Token do
 
     * `:public_keys`: `{Module, :function, args}` to call in order to get a list of public keys.
       The returned data must be in the form `{:ok, keys}` where `keys` is a list of maps matching
-      the structure found at #{@public_key_url}. Defaults to a function that uses HTTPoison to
-      request the keys on every call.
+      the structure found at #{@public_key_url}. The function is called on every call to
+      `payload/2`, so cache the keys yourself if you set it. Defaults to requesting Apple's keys
+      with HTTPoison and caching them for one hour. If a token names a key that is not in the
+      cache, the keys are requested again, at most once a minute.
+
+    * `:nonce`: The expected value of the token's `nonce` claim. When given, a token whose `nonce`
+      claim differs is rejected, as is a token without a `nonce` claim unless it also carries
+      `nonce_supported: false`. A blank value is rejected with `:missing_expected_nonce`. When
+      omitted, the `nonce` claim is not checked: pass it whenever your authorization request sent
+      a nonce, otherwise a captured token can be replayed. `Ueberauth.Strategy.Apple` always
+      passes the verified Ueberauth state here.
 
   """
   @spec payload(t, keyword) :: {:ok, map} | {:error, term}
   def payload(id_token, opts \\ []) do
-    {key_mod, key_fun, key_args} = Keyword.get(opts, :public_keys, @default_key_function)
-
-    with {:ok, keys} <- apply(key_mod, key_fun, key_args),
-         {:ok, key} <- choose_key(keys, id_token),
-         {true, %JOSE.JWT{fields: fields}, _jws} <-
-           JOSE.JWT.verify_strict(key, [key["alg"]], id_token),
-         {:ok, validated_fields} <- validate_claims(fields, opts) do
-      {:ok, validated_fields}
-    else
-      {false, _, _} -> {:error, :invalid_signature}
-      {:error, reason} -> {:error, reason}
+    with {:ok, key} <- public_key(id_token, Keyword.get(opts, :public_keys)),
+         {:ok, fields} <- verify_signature(key, id_token) do
+      validate_claims(fields, opts)
     end
   end
 
   @doc false
-  @spec fetch_public_keys :: {:ok, [public_key]}
+  @spec fetch_public_keys :: {:ok, [public_key]} | {:error, term}
   def fetch_public_keys do
     with {:ok, %HTTPoison.Response{status_code: 200, body: body}} <-
            HTTPoison.get(@public_key_url),
          {:ok, response} <- Ueberauth.json_library().decode(body),
-         %{"keys" => keys} <- response do
+         %{"keys" => keys} when is_list(keys) <- response do
       {:ok, keys}
     else
       {:ok, %HTTPoison.Response{}} -> {:error, :invalid_response}
@@ -65,15 +68,86 @@ defmodule Ueberauth.Strategy.Apple.Token do
     end
   end
 
-  @spec choose_key([public_key], t) :: {:ok, public_key} | {:error, :no_matching_key}
-  defp choose_key(keys, id_token) do
-    %JOSE.JWS{fields: %{"kid" => kid}} = JOSE.JWT.peek_protected(id_token)
+  @spec public_key(t, mfa | nil) :: {:ok, public_key} | {:error, term}
+  defp public_key(id_token, nil) do
+    with {:ok, kid} <- key_id(id_token), do: cached_public_key(kid)
+  end
 
+  defp public_key(id_token, {key_mod, key_fun, key_args}) do
+    with {:ok, keys} <- apply(key_mod, key_fun, key_args), do: choose_key(keys, id_token)
+  end
+
+  # Apple's keys are cached for an hour. A kid that is not in the cache may be a newly rotated
+  # key, so refetch, but not more than once a minute: the kid comes from an unverified token.
+  @spec cached_public_key(String.t()) :: {:ok, public_key} | {:error, term}
+  defp cached_public_key(kid) do
+    now = System.monotonic_time(:second)
+
+    case :persistent_term.get(@key_cache, nil) do
+      {fetched_at, keys} when now - fetched_at < @key_cache_ttl_seconds ->
+        find_cached_key(keys, kid, now - fetched_at)
+
+      _expired_or_missing ->
+        fetch_and_find_key(kid)
+    end
+  end
+
+  @spec find_cached_key([public_key], String.t(), integer) :: {:ok, public_key} | {:error, term}
+  defp find_cached_key(keys, kid, age) do
+    case find_key(keys, kid) do
+      {:error, :no_matching_key} when age >= @key_refetch_interval_seconds ->
+        fetch_and_find_key(kid)
+
+      result ->
+        result
+    end
+  end
+
+  @spec fetch_and_find_key(String.t()) :: {:ok, public_key} | {:error, term}
+  defp fetch_and_find_key(kid) do
+    with {:ok, keys} <- fetch_public_keys() do
+      :persistent_term.put(@key_cache, {System.monotonic_time(:second), keys})
+      find_key(keys, kid)
+    end
+  end
+
+  @spec verify_signature(public_key, t) ::
+          {:ok, map} | {:error, :invalid_signature | :malformed_token}
+  defp verify_signature(key, id_token) do
+    case JOSE.JWT.verify_strict(key, [key["alg"]], id_token) do
+      {true, %JOSE.JWT{fields: fields}, _jws} when is_map(fields) -> {:ok, fields}
+      {false, _jwt, _jws} -> {:error, :invalid_signature}
+      _error -> {:error, :malformed_token}
+    end
+  rescue
+    _error -> {:error, :malformed_token}
+  end
+
+  @spec choose_key([public_key], t) ::
+          {:ok, public_key} | {:error, :malformed_token | :missing_key_id | :no_matching_key}
+  defp choose_key(keys, id_token) do
+    with {:ok, kid} <- key_id(id_token), do: find_key(keys, kid)
+  end
+
+  @spec find_key([public_key], String.t()) :: {:ok, public_key} | {:error, :no_matching_key}
+  defp find_key(keys, kid) do
     case Enum.find(keys, fn x -> x["kid"] == kid end) do
       nil -> {:error, :no_matching_key}
       key -> {:ok, key}
     end
   end
+
+  @spec key_id(t) :: {:ok, String.t()} | {:error, :malformed_token | :missing_key_id}
+  defp key_id(id_token) when is_binary(id_token) do
+    case JOSE.JWT.peek_protected(id_token) do
+      %JOSE.JWS{fields: %{"kid" => kid}} when is_binary(kid) -> {:ok, kid}
+      _protected -> {:error, :missing_key_id}
+    end
+  rescue
+    _error -> {:error, :malformed_token}
+  end
+
+  defp key_id(_id_token), do: {:error, :malformed_token}
 
   @spec validate_claims(map, keyword) :: {:ok, map} | {:error, term}
   defp validate_claims(fields, opts) do
@@ -152,10 +226,15 @@ defmodule Ueberauth.Strategy.Apple.Token do
   # proceed. If this claim returns true, treat nonce as mandatory and fail the transaction;
   # otherwise, you can proceed treating the anti-replay value as optional.
   #
-  @spec validate_nonce(map, String.t() | nil) :: :ok | {:error, :invalid_nonce}
+  # A token that carries a `nonce` claim must always match. Only a token without one may rely on
+  # `nonce_supported: false`.
+  #
+  @spec validate_nonce(map, String.t() | nil) ::
+          :ok | {:error, :missing_expected_nonce | :invalid_nonce}
   defp validate_nonce(_fields, nil), do: :ok
-  defp validate_nonce(_fields, ""), do: :ok
+  defp validate_nonce(_fields, ""), do: {:error, :missing_expected_nonce}
   defp validate_nonce(%{"nonce" => expected_nonce}, expected_nonce), do: :ok
+  defp validate_nonce(%{"nonce" => _other_nonce}, _expected_nonce), do: {:error, :invalid_nonce}
   defp validate_nonce(%{"nonce_supported" => false}, _expected_nonce), do: :ok
   defp validate_nonce(_fields, _expected_nonce), do: {:error, :invalid_nonce}
 end

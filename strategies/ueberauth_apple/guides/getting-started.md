@@ -102,14 +102,19 @@ Then add this library as a provider in your configuration for Ueberauth:
 ```elixir
 config :ueberauth, Ueberauth,
   providers: [
-    apple: {Ueberauth.Strategy.Apple, []}
+    apple: {Ueberauth.Strategy.Apple, callback_methods: ["POST"], response_mode: "form_post"}
   ]
 ```
 
+Apple sends the callback as a form POST, so `callback_methods: ["POST"]` and `response_mode: "form_post"` are needed even when you request no scopes.
+
 The following options are available here, in the provider definition:
 
+- `allow_unverified_email`: Set to `true` to report `info.email` even when Apple has not verified the address (the ID token's `email_verified` claim).
+  Defaults to `false`, so `info.email` is `nil` for unverified addresses.
+
 - `callback_methods`: List of HTTP methods to accept during the callback phase.
-  Should be `["POST"]` if requesting any scopes (`name` or `email`), or `["GET"]` otherwise.
+  Must be `["POST"]`, because Apple sends the callback as a form POST (see `response_mode`).
   Defaults to `["GET"]`. See also [Ueberauth's documentation](https://hexdocs.pm/ueberauth/readme.html#http-methods).
 
 - `callback_path`: See [Ueberauth's documentation](https://hexdocs.pm/ueberauth/readme.html#customizing-paths).
@@ -119,10 +124,15 @@ The following options are available here, in the provider definition:
 
 - `default_scope`: Space-separated string of personal information to retrieve from Apple during sign-in.
   Available options are `name` and `email`.
-  If any scopes are included, the `callback_methods` option must include `"POST"`.
+  If any scopes are included, `response_mode=form_post` is always sent.
   Defaults to no scopes, or `""`.
 
 - `request_path`: See [Ueberauth's documentation](https://hexdocs.pm/ueberauth/readme.html#customizing-paths).
+
+- `response_mode`: How Apple sends the authorization response to the callback.
+  Set it to `"form_post"`.
+  This strategy always requests an ID token, and for that Apple only allows `"form_post"` or `"fragment"`; a fragment never reaches your server.
+  When scopes are requested, `"form_post"` is always sent; otherwise no `response_mode` is sent unless you set one.
 
 ### Plug Integration
 
@@ -178,11 +188,11 @@ defmodule MyAppWeb.Router
 
     get "/:provider", AuthController, :request
 
-    # Include this for requests with no scopes, or if you use other providers that require it.
-    get "/:provider/callback", AuthController, :callback
-
-    # Include this for requests with any scopes (name and/or email).
+    # Apple sends the callback as a form POST.
     post "/:provider/callback", AuthController, :callback
+
+    # Include this only if you use other providers that call back with GET.
+    get "/:provider/callback", AuthController, :callback
   end
 end
 ```

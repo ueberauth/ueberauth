@@ -60,8 +60,11 @@ defmodule Ueberauth.Strategy.Apple.OAuth do
       {:ok, %{token: token}} ->
         {:ok, token}
 
-      {:error, %{body: %{"error" => error}}} ->
+      {:error, %{body: %{"error" => error}}} when is_binary(error) ->
         {:error, {error, "error requesting token"}}
+
+      {:error, _response_or_error} ->
+        {:error, {"token_request_failed", "error requesting token"}}
     end
   end
 

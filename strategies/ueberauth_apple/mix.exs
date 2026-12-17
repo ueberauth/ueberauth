@@ -35,7 +35,7 @@ defmodule UeberauthApple.Mixfile do
       {:jose, "~> 1.0"},
       {:makeup_html, ">= 0.0.0", only: :dev, runtime: false},
       {:mimic, "~> 2.3.0", only: :test},
-      {:oauth2, "~> 2.0"},
+      {:oauth2, "~> 2.1"},
       ueberauth_dep()
     ]
   end
@@ -75,7 +75,7 @@ defmodule UeberauthApple.Mixfile do
   # HEX_PUBLISH to build the package against the published Hex release.
   defp ueberauth_dep do
     if System.get_env("HEX_PUBLISH"),
-      do: {:ueberauth, "~> 0.10"},
+      do: {:ueberauth, "~> 0.11"},
       else: {:ueberauth, path: "../.."}
   end
 end

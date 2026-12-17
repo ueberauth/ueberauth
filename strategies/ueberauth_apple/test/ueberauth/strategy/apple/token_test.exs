@@ -7,7 +7,13 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
   @client_id "com.example.my-app"
   @keys_url "https://appleid.apple.com/auth/keys"
 
+  @key_cache {Token, :public_keys}
   @opts [client_id: @client_id, public_keys: {UeberauthApple.Keys, :public_keys, []}]
+
+  setup do
+    :persistent_term.erase(@key_cache)
+    on_exit(fn -> :persistent_term.erase(@key_cache) end)
+  end
 
   describe "payload/2" do
     test "returns the claims for a valid token" do
@@ -116,6 +122,30 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
       assert {:error, :no_matching_key} = Token.payload(token, @opts)
     end
 
+    test "rejects a token that is not a JWT" do
+      assert {:error, :malformed_token} = Token.payload("not-a-jwt", @opts)
+    end
+
+    test "rejects a token with a known kid and a malformed body" do
+      header = Base.url_encode64(~s({"alg":"RS256","kid":"key-abc123"}), padding: false)
+      not_json = Base.url_encode64("not-json", padding: false)
+      not_object = Base.url_encode64("[]", padding: false)
+
+      for body <- ["!!!.sig", not_json <> ".c2ln", not_object <> ".c2ln", "e30.!!!"] do
+        assert {:error, :malformed_token} = Token.payload(header <> "." <> body, @opts)
+      end
+    end
+
+    test "rejects a token without a kid" do
+      token =
+        UeberauthApple.Keys.private_key()
+        |> JOSE.JWT.sign(%{"alg" => "RS256"}, claims())
+        |> JOSE.JWS.compact()
+        |> elem(1)
+
+      assert {:error, :missing_key_id} = Token.payload(token, @opts)
+    end
+
     test "propagates a failure to fetch keys" do
       stub(UeberauthApple.Keys, :public_keys, fn -> {:error, :request_error} end)
 
@@ -127,13 +157,22 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
       assert {:error, :invalid_nonce} = Token.payload(sign(), [nonce: "other"] ++ @opts)
     end
 
-    test "ignores a blank nonce" do
-      assert {:ok, _} = Token.payload(sign(), [nonce: ""] ++ @opts)
+    test "does not check the nonce when none is expected" do
+      assert {:ok, _} = Token.payload(sign(%{"nonce" => "anything"}), @opts)
     end
 
-    test "tolerates a nonce mismatch when the platform does not support nonces" do
+    test "rejects a blank expected nonce" do
+      assert {:error, :missing_expected_nonce} = Token.payload(sign(), [nonce: ""] ++ @opts)
+    end
+
+    test "tolerates a missing nonce when the platform does not support nonces" do
       token = sign(%{"nonce_supported" => false}, ["nonce"])
       assert {:ok, _} = Token.payload(token, [nonce: "expected"] ++ @opts)
+    end
+
+    test "rejects a different nonce even when the platform does not support nonces" do
+      token = sign(%{"nonce" => "other", "nonce_supported" => false})
+      assert {:error, :invalid_nonce} = Token.payload(token, [nonce: "expected"] ++ @opts)
     end
 
     test "rejects a missing nonce when nonces are supported" do
@@ -149,6 +188,60 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
       end)
 
       assert {:ok, %{"sub" => "uid-abc123"}} = Token.payload(sign(), client_id: @client_id)
+    end
+  end
+
+  describe "payload/2 with Apple's keys" do
+    test "caches the keys between calls" do
+      expect_key_fetch(apple_keys())
+
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+    end
+
+    test "refetches the keys after an hour" do
+      cache_keys(apple_keys(), 60 * 60)
+      expect_key_fetch(apple_keys())
+
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+    end
+
+    test "refetches the keys once for an unknown kid" do
+      cache_keys([%{"kid" => "rotated-out"}], 120)
+      expect_key_fetch(apple_keys())
+
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+    end
+
+    test "refetches for an unknown kid at most once a minute" do
+      cache_keys([%{"kid" => "rotated-out"}], 0)
+      reject(&HTTPoison.get/1)
+
+      assert {:error, :no_matching_key} = Token.payload(sign(), client_id: @client_id)
+    end
+
+    test "does not fetch keys for a malformed token" do
+      reject(&HTTPoison.get/1)
+
+      assert {:error, :malformed_token} = Token.payload("not-a-jwt", client_id: @client_id)
+    end
+
+    test "does not cache a failed fetch" do
+      expect(HTTPoison, :get, fn @keys_url -> {:error, %HTTPoison.Error{reason: :timeout}} end)
+      expect_key_fetch(apple_keys())
+
+      assert {:error, :request_error} = Token.payload(sign(), client_id: @client_id)
+      assert {:ok, _} = Token.payload(sign(), client_id: @client_id)
+    end
+
+    test "calls a configured key function on every call" do
+      keys = apple_keys()
+      expect(UeberauthApple.Keys, :public_keys, 2, fn -> {:ok, keys} end)
+      reject(&HTTPoison.get/1)
+
+      assert {:ok, _} = Token.payload(sign(), @opts)
+      assert {:ok, _} = Token.payload(sign(), @opts)
     end
   end
 
@@ -185,6 +278,14 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
       assert {:error, %Jason.DecodeError{}} = Token.fetch_public_keys()
     end
 
+    test "returns :invalid_keys when keys is not a list" do
+      expect(HTTPoison, :get, fn _ ->
+        {:ok, %HTTPoison.Response{status_code: 200, body: ~s({"keys": "none"})}}
+      end)
+
+      assert {:error, :invalid_keys} = Token.fetch_public_keys()
+    end
+
     test "returns :invalid_keys when the body has no keys" do
       expect(HTTPoison, :get, fn _ ->
         {:ok, %HTTPoison.Response{status_code: 200, body: ~s({"other": []})}}
@@ -195,6 +296,22 @@ defmodule Ueberauth.Strategy.Apple.TokenTest do
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.to_unix()
+
+  defp apple_keys do
+    {:ok, keys} = UeberauthApple.Keys.public_keys()
+    keys
+  end
+
+  defp cache_keys(keys, age_seconds) do
+    fetched_at = System.monotonic_time(:second) - age_seconds
+    :persistent_term.put(@key_cache, {fetched_at, keys})
+  end
+
+  defp expect_key_fetch(keys) do
+    expect(HTTPoison, :get, fn @keys_url ->
+      {:ok, %HTTPoison.Response{status_code: 200, body: Jason.encode!(%{"keys" => keys})}}
+    end)
+  end
 
   defp claims(overrides \\ %{}) do
     now = now()
