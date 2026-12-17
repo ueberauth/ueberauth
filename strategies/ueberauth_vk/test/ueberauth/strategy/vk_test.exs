@@ -78,6 +78,21 @@ defmodule Ueberauth.Strategy.VKTest do
     end)
   end
 
+  test "uid_field :email uses the email VK returns with the token", fixtures do
+    request_conn = request("/auth/vk_email")
+
+    with_vk(fixtures, fn ->
+      conn =
+        callback(
+          request_conn,
+          %{code: "code_abc", state: redirect_state(request_conn)},
+          "vk_email"
+        )
+
+      assert conn.assigns.ueberauth_auth.uid == @test_email
+    end)
+  end
+
   test "callback phase reports an error VK returns for the code", fixtures do
     request_conn = request("/auth/vk")
 
@@ -188,9 +203,9 @@ defmodule Ueberauth.Strategy.VKTest do
     |> SpecRouter.call(@router)
   end
 
-  defp callback(request_conn, params) do
+  defp callback(request_conn, params, provider \\ "vk") do
     :get
-    |> conn("/auth/vk/callback?#{URI.encode_query(params)}")
+    |> conn("/auth/#{provider}/callback?#{URI.encode_query(params)}")
     |> Map.put(:secret_key_base, @secret_key_base)
     |> recycle_cookies(request_conn)
     |> SpecRouter.call(@router)

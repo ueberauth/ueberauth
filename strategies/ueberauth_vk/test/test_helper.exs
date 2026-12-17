@@ -15,6 +15,8 @@ defmodule SpecRouter do
   get("/auth/vk", do: send_resp(conn, 200, "vk request"))
 
   get("/auth/vk/callback", do: send_resp(conn, 200, "vk callback"))
+
+  get("/auth/vk_email/callback", do: send_resp(conn, 200, "vk callback"))
 end
 
 ExUnit.start()
