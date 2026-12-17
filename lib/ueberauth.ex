@@ -49,8 +49,9 @@ defmodule Ueberauth do
   the client to the request phase path and the host application displays a form.
   The strategy will likely not do anything with the incoming `c:Ueberauth.Strategy.handle_request!/1`
   request and simply pass through to the application. Once the form is completed,
-  the POST should go to the callback url where it is handled (passwords checked,
-  users created / authenticated).
+  the POST should go to the callback url. The strategy only collects the
+  submitted credentials: your application must check the password and create or
+  authenticate the user.
 
   ### Callback Phase
 
@@ -164,7 +165,7 @@ defmodule Ueberauth do
       config :ueberauth, Ueberauth,
         base_path: "/login", # default is "/auth"
         providers: [
-          identity: {Ueberauth.Strategies.Identity, [request_path: "/login/identity",
+          identity: {Ueberauth.Strategy.Identity, [request_path: "/login/identity",
                                                      callback_path: "/login/identity/callback"]}
         ],
         json_library: Poison # or Jason
@@ -176,7 +177,7 @@ defmodule Ueberauth do
   Another option is to override this via options to your strategy.
 
       providers: [
-        identity: {Ueberauth.Strategies.Identity, [callback_scheme: "https"]}
+        identity: {Ueberauth.Strategy.Identity, [callback_scheme: "https"]}
       ]
 
   #### Customizing Ports
@@ -186,7 +187,7 @@ defmodule Ueberauth do
   To override this via options to your strategy.
 
       providers: [
-        identity: {Ueberauth.Strategies.Identity, [callback_port: 4000]}
+        identity: {Ueberauth.Strategy.Identity, [callback_port: 4000]}
       ]
 
   #### Running Behind a Proxy
@@ -206,6 +207,19 @@ defmodule Ueberauth do
   explicitly with the `:callback_scheme`, `:callback_port` or `:callback_url`
   provider options.
 
+  In production, we recommend setting `:callback_url` for each provider. The
+  `redirect_uri` sent to the provider is then a fixed value from your
+  configuration and never depends on the request's `Host` header:
+
+      providers: [
+        github: {Ueberauth.Strategy.Github, [callback_url: "https://app.example.com/auth/github/callback"]}
+      ]
+
+  Query parameters a strategy adds to the callback URL (such as the `state`
+  that Twitter sends) are still appended to the configured URL, but
+  `:callback_params` values from the request are not; see
+  `Ueberauth.Strategy.Helpers.callback_url/2`.
+
   The `trust_forwarded_headers: true` option makes Ueberauth read the
   forwarded headers itself, as versions before 0.12.0 did. It is deprecated
   and will be removed in a future release. It can be set globally or per
@@ -213,7 +227,7 @@ defmodule Ueberauth do
 
       config :ueberauth, Ueberauth,
         providers: [
-          identity: {Ueberauth.Strategies.Identity, [trust_forwarded_headers: true]}
+          identity: {Ueberauth.Strategy.Identity, [trust_forwarded_headers: true]}
         ]
 
   #### Runtime Configuration
@@ -226,11 +240,19 @@ defmodule Ueberauth do
 
   #### Http Methods
 
-  By default, all callback URLs are only available via the `"GET"` method. You
-  can override this via options to your strategy.
+  By default, callback URLs are only available via the `"GET"` method. A
+  strategy can change its default with `callback_methods` in its default
+  options:
+
+      defmodule MyStrategy do
+        use Ueberauth.Strategy, callback_methods: ["POST"]
+        # …
+      end
+
+  You can override either default via the provider options:
 
       providers: [
-        identity: {Ueberauth.Strategies.Identity, [callback_methods: ["POST"]]}
+        apple: {Ueberauth.Strategy.Apple, [callback_methods: ["POST"]]}
       ]
 
   #### Strategy Options
@@ -520,7 +542,7 @@ defmodule Ueberauth do
       callback_scheme: Keyword.get(options, :callback_scheme),
       callback_path: get_callback_path(base_path, strategy),
       callback_port: Keyword.get(options, :callback_port),
-      callback_methods: get_callback_methods(options),
+      callback_methods: get_callback_methods(module, options),
       options: options,
       callback_url: Keyword.get(options, :callback_url),
       callback_params: Keyword.get(options, :callback_params),
@@ -553,13 +575,21 @@ defmodule Ueberauth do
     Keyword.get(options, :callback_path, default_path)
   end
 
-  defp get_callback_methods(options) do
+  defp get_callback_methods(module, options) do
     #
     # Used within `build_strategy_options/2`. Form the list of Callback Methods
-    # from options provided.
+    # from the provider options, else the strategy's default options, else GET.
 
     options
-    |> Keyword.get(:callback_methods, ["GET"])
+    |> Keyword.get_lazy(:callback_methods, fn -> default_callback_methods(module) end)
     |> Enum.map(&String.upcase(to_string(&1)))
+  end
+
+  defp default_callback_methods(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :default_options, 0) do
+      Keyword.get(module.default_options(), :callback_methods, ["GET"])
+    else
+      ["GET"]
+    end
   end
 end

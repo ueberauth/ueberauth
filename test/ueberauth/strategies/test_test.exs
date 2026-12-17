@@ -118,4 +118,28 @@ defmodule Ueberauth.Strategy.TestTest do
       assert %Auth{} = conn.assigns.ueberauth_auth
     end
   end
+
+  describe "environment guard" do
+    test "runs in the test environment" do
+      assert Test.ensure_enabled!(:test, false) == :ok
+    end
+
+    test "is refused outside the test environment" do
+      for env <- [:prod, :dev, nil] do
+        assert_raise RuntimeError,
+                     ~r/only available in the test environment.*enabled: true/s,
+                     fn ->
+                       Test.ensure_enabled!(env, false)
+                     end
+      end
+    end
+
+    test "is allowed outside the test environment when explicitly enabled" do
+      assert Test.ensure_enabled!(:prod, true) == :ok
+    end
+
+    test "reads the current environment and config when called without arguments" do
+      assert Test.ensure_enabled!() == :ok
+    end
+  end
 end

@@ -60,22 +60,26 @@ defmodule Ueberauth.Strategy.Helpers do
   @doc """
   The full URL for the callback phase for the requests strategy.
 
-  The URL is based on the current requests host and scheme.
+  The URL is based on the current requests host and scheme, or is the
+  `:callback_url` provider option when that is set.
+
+  Without `:callback_url`, `query_params` and the parameters named in the
+  `:callback_params` option (see `callback_params/2`) are added to the query
+  string.
+
+  A configured `:callback_url` keeps the `redirect_uri` independent of the
+  request, so only `query_params` (such as the `state` that Twitter passes) are
+  added to it; `:callback_params` values from the request are not. Without
+  `query_params` the configured URL is returned unchanged. When it already has
+  a query string, its parameters are kept as they are and win over a parameter
+  with the same name, which is then left out. For example, a configured URL
+  with a `state` query parameter shadows the `state` that Twitter passes here.
   """
-
-  @spec callback_url(Plug.Conn.t()) :: String.t()
+  @spec callback_url(Plug.Conn.t(), keyword()) :: String.t()
   def callback_url(conn, query_params \\ []) do
-    if url = from_private(conn, :callback_url) do
-      url
-    else
-      opts = [
-        scheme: from_private(conn, :callback_scheme),
-        port: from_private(conn, :callback_port),
-        path: callback_path(conn),
-        query_params: callback_params(conn, query_params)
-      ]
-
-      full_url(conn, opts)
+    case from_private(conn, :callback_url) do
+      nil -> build_callback_url(conn, callback_params(conn, query_params))
+      url -> add_query_params(url, query_params)
     end
   end
 
@@ -125,6 +129,50 @@ defmodule Ueberauth.Strategy.Helpers do
   """
   @spec options(Plug.Conn.t()) :: Keyword.t() | nil
   def options(conn), do: from_private(conn, :options)
+
+  @doc """
+  The scope to request from the provider in the request phase.
+
+  The `scope` request parameter comes from the browser, so anyone who can send
+  a user a link can change it: they can drop scopes the application relies on,
+  or make the user grant broader access than the application needs. By default
+  the parameter is ignored and `default` (usually the strategy's
+  `:default_scope` option) is returned.
+
+  The provider option `:allowed_scopes` lets the parameter through:
+
+    * not set (the default) - the parameter is ignored and `default` is returned.
+    * a list of strings, such as `["email", "profile"]` - the parameter is used
+      when every scope in it is in the list. Scopes are split on `separator`,
+      trimmed, and joined back with `separator`. A parameter with a scope that
+      is not in the list, or with no scopes at all, is ignored.
+    * `:any` - the parameter is used as given. This was the behaviour before
+      `:allowed_scopes` existed.
+
+  Any other value, and a `scope` parameter that is not a string, also returns
+  `default`.
+
+  `separator` is a string, or a non-empty list of strings for providers that
+  accept several separators. With a list, scopes are split on any of them and
+  joined back with the first: `[" ", ","]` turns `"a b,c"` into `"a b c"`.
+
+  #### Example
+
+      config :ueberauth, Ueberauth,
+        providers: [
+          google: {Ueberauth.Strategy.Google, [allowed_scopes: ["email", "profile"]]}
+        ]
+
+      request_scope(conn, "email", " ")
+      request_scope(conn, "user:email", [" ", ","])
+  """
+  @spec request_scope(Plug.Conn.t(), default, String.t() | [String.t(), ...]) ::
+          String.t() | default
+        when default: term
+  def request_scope(conn, default, separator) do
+    allowed_scopes = Keyword.get(options(conn) || [], :allowed_scopes)
+    scope_param(conn.params["scope"], allowed_scopes, separator) || default
+  end
 
   @doc """
   A helper for constructing error entries on failure.
@@ -214,6 +262,70 @@ defmodule Ueberauth.Strategy.Helpers do
       name -> "ueberauth.state_param.#{name}"
     end
   end
+
+  defp build_callback_url(conn, params) do
+    opts = [
+      scheme: from_private(conn, :callback_scheme),
+      port: from_private(conn, :callback_port),
+      path: callback_path(conn),
+      query_params: params
+    ]
+
+    full_url(conn, opts)
+  end
+
+  # The configured URL is kept byte for byte: new parameters are appended to its
+  # query string, and a parameter it already has is not added again.
+  defp add_query_params(url, []), do: url
+
+  defp add_query_params(url, params) do
+    [base | fragment] = String.split(url, "#", parts: 2)
+    configured_keys = query_keys(URI.parse(base).query)
+
+    case Enum.reject(params, fn {key, _value} -> to_string(key) in configured_keys end) do
+      [] ->
+        url
+
+      extra ->
+        Enum.join([base <> query_separator(base) <> URI.encode_query(extra) | fragment], "#")
+    end
+  end
+
+  defp query_keys(nil), do: []
+
+  defp query_keys(query) do
+    query
+    |> URI.query_decoder()
+    |> Enum.map(fn {key, _value} -> key end)
+  end
+
+  defp query_separator(base) do
+    cond do
+      not String.contains?(base, "?") -> "?"
+      String.ends_with?(base, ["?", "&"]) -> ""
+      true -> "&"
+    end
+  end
+
+  defp scope_param(param, :any, _separator) when is_binary(param), do: param
+
+  defp scope_param(param, [_ | _] = allowed_scopes, separator)
+       when is_binary(param) and separator != [] do
+    scopes =
+      param
+      |> String.split(separator)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    if scopes != [] and Enum.all?(scopes, &(&1 in allowed_scopes)) do
+      Enum.join(scopes, scope_joiner(separator))
+    end
+  end
+
+  defp scope_param(_param, _allowed_scopes, _separator), do: nil
+
+  defp scope_joiner([joiner | _]), do: joiner
+  defp scope_joiner(separator), do: separator
 
   defp from_private(conn, key) do
     opts = conn.private[:ueberauth_request_options]

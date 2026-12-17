@@ -51,6 +51,20 @@ defmodule Ueberauth.ConfigTest do
     assert paths == ["/auth/test", "/auth/test/callback"]
   end
 
+  describe "callback methods" do
+    test "default to GET" do
+      assert callback_methods(:simple) == ["GET"]
+    end
+
+    test "come from the strategy's default options when the provider sets none" do
+      assert callback_methods(:post_by_default) == ["POST"]
+    end
+
+    test "come from the provider options over the strategy's default" do
+      assert callback_methods(:post_by_default_with_get) == ["GET"]
+    end
+  end
+
   describe "json_library/1" do
     setup do
       on_exit(fn ->
@@ -72,5 +86,11 @@ defmodule Ueberauth.ConfigTest do
       Application.put_env(:ueberauth_config_test, Ueberauth, json_library: Poison)
       assert Ueberauth.json_library(:ueberauth_config_test) == Poison
     end
+  end
+
+  defp callback_methods(provider) do
+    for {{"/auth/" <> path, method}, _mfa} <- Ueberauth.routes(providers: [provider]),
+        String.ends_with?(path, "/callback"),
+        do: method
   end
 end

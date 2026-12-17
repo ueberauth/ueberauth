@@ -537,6 +537,54 @@ defmodule UeberauthTest do
     refute Map.has_key?(conn.resp_cookies, @state_cookie)
   end
 
+  describe "provider option ignores_csrf_attack" do
+    @enforced {Support.SimpleProvider,
+               [callback_path: "/oauth/simple-provider/callback", ignores_csrf_attack: false]}
+
+    test "false turns the state check on for a strategy that ignores it" do
+      request = csrf_request(@enforced)
+
+      assert is_binary(request.private[:ueberauth_state_param])
+      assert Map.has_key?(request.resp_cookies, @state_cookie)
+    end
+
+    test "false accepts a callback whose state matches the cookie" do
+      request = csrf_request(@enforced)
+      state = request.private[:ueberauth_state_param]
+      conn = csrf_callback(request, [state: state], @enforced)
+
+      assert conn.assigns.ueberauth_auth.uid == "foo"
+      assert conn.assigns[:ueberauth_failure] == nil
+    end
+
+    test "false rejects a callback whose state does not match the cookie" do
+      conn = @enforced |> csrf_request() |> csrf_callback([state: "wrong-state"], @enforced)
+
+      assert conn.assigns[:ueberauth_auth] == nil
+      assert [%{message_key: "csrf_attack"}] = conn.assigns.ueberauth_failure.errors
+    end
+
+    test "false rejects a callback without a state" do
+      conn = @enforced |> csrf_request() |> csrf_callback([], @enforced)
+
+      assert conn.assigns[:ueberauth_auth] == nil
+      assert [%{message_key: "csrf_attack"}] = conn.assigns.ueberauth_failure.errors
+    end
+
+    test "true cannot disable the state check for a strategy that enforces it" do
+      provider = {Support.ProviderWithCsrfAttackEnabled, [ignores_csrf_attack: true]}
+      request = csrf_request(provider)
+
+      assert is_binary(request.private[:ueberauth_state_param])
+      assert Map.has_key?(request.resp_cookies, @state_cookie)
+
+      conn = csrf_callback(request, [], provider)
+
+      assert conn.assigns[:ueberauth_auth] == nil
+      assert [%{message_key: "csrf_attack"}] = conn.assigns.ueberauth_failure.errors
+    end
+  end
+
   test "run_callback" do
     conn =
       conn(:get, "/oauth/simple-provider/callback", id: "foo", code: "simple-code")
@@ -715,6 +763,23 @@ defmodule UeberauthTest do
       assert [error] = callback.assigns.ueberauth_failure.errors
       assert error.message_key == "csrf_attack"
     end
+  end
+
+  defp csrf_request(provider) do
+    :get
+    |> conn("/oauth/simple-provider/", id: "foo")
+    |> Map.put(:secret_key_base, @secret_key_base)
+    |> Ueberauth.run_request("simple-provider", provider)
+  end
+
+  defp csrf_callback(request, params, provider) do
+    params = Keyword.merge([code: "simple-code", id: "foo"], params)
+
+    :get
+    |> conn("/oauth/simple-provider/callback", params)
+    |> Map.put(:secret_key_base, @secret_key_base)
+    |> recycle_cookies(request)
+    |> Ueberauth.run_callback("simple-provider", provider)
   end
 
   defp assert_standard_info(auth) do

@@ -53,6 +53,18 @@ defmodule Ueberauth.Strategy.Test do
         |> Ueberauth.Strategy.Test.put_failure("access_denied", "The user denied access")
         |> get(~p"/auth/github/callback")
 
+  ## Only for the test environment
+
+  This strategy signs anyone in without checking anything, so it refuses to
+  run outside the test environment. The request and callback phases raise
+  unless `Mix` is loaded and `Mix.env()` is `:test`, or you opt in explicitly:
+
+      config :ueberauth, Ueberauth.Strategy.Test, enabled: true
+
+  The setting is read at runtime. Do not set it in production configuration.
+  Releases do not include `Mix`, so the strategy is refused there unless
+  `enabled: true` is set.
+
   ## CSRF protection
 
   This strategy sets `ignores_csrf_attack: true` so callback routes can be
@@ -103,11 +115,14 @@ defmodule Ueberauth.Strategy.Test do
 
   @impl Ueberauth.Strategy
   def handle_request!(conn) do
+    ensure_enabled!()
     redirect!(conn, callback_url(conn))
   end
 
   @impl Ueberauth.Strategy
   def handle_callback!(conn) do
+    ensure_enabled!()
+
     case conn.private[@private_key] do
       {:failure, message_key, message} -> set_errors!(conn, [error(message_key, message)])
       _ -> conn
@@ -125,6 +140,38 @@ defmodule Ueberauth.Strategy.Test do
 
   @impl Ueberauth.Strategy
   def extra(conn), do: to_struct(Extra, fetch(conn, :extra))
+
+  @doc false
+  # Raises unless the current Mix environment is :test or the strategy is
+  # explicitly enabled. Arguments are injectable so the check can be tested
+  # without touching global state.
+  @spec ensure_enabled!(atom() | nil, boolean()) :: :ok
+  def ensure_enabled!(env \\ current_env(), enabled? \\ enabled?())
+
+  def ensure_enabled!(:test, _enabled?), do: :ok
+  def ensure_enabled!(_env, true), do: :ok
+
+  def ensure_enabled!(_env, _enabled?) do
+    raise """
+    Ueberauth.Strategy.Test is only available in the test environment, because it \
+    signs anyone in without checking anything. Remove it from your providers \
+    outside of config/test.exs, or, if you really need it elsewhere, set \
+    `config :ueberauth, Ueberauth.Strategy.Test, enabled: true`.
+    """
+  end
+
+  defp enabled? do
+    :ueberauth
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:enabled, false)
+    |> Kernel.==(true)
+  end
+
+  defp current_env do
+    if Code.ensure_loaded?(Mix) and function_exported?(Mix, :env, 0) do
+      apply(Mix, :env, [])
+    end
+  end
 
   defp fetch(conn, key) do
     case conn.private[@private_key] do

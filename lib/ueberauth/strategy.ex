@@ -282,6 +282,21 @@ defmodule Ueberauth.Strategy do
   We strongly recommend never disabling this feature, unless you have some technical
   limitations that forces you to do so.
 
+  An application can turn the check back on for a strategy that disables it by
+  passing `ignores_csrf_attack: false` in the provider options:
+
+      config :ueberauth, Ueberauth,
+        providers: [
+          identity: {Ueberauth.Strategy.Identity, [ignores_csrf_attack: false]}
+        ]
+
+  The request phase then sets the state cookie and
+  `conn.private.ueberauth_state_param`, and the callback fails with
+  `csrf_attack` unless the `state` param matches it. Provider options can only
+  make the check stricter: `ignores_csrf_attack: true` in provider options is
+  ignored, so configuration cannot disable the check for a strategy that
+  enforces it.
+
   Protected strategies sign the state cookie. The host application must set
   `conn.secret_key_base` to a stable, strong binary secret before running
   either phase, using the same secret across requests and application instances.
@@ -356,12 +371,24 @@ defmodule Ueberauth.Strategy do
 
   @doc false
   def run_callback(conn, strategy) do
-    with false <- get_ignores_csrf_attack_option(strategy),
-         false <- state_param_matches?(conn) do
-      add_state_mismatch_error(conn, strategy)
+    if ignores_csrf_attack?(conn, strategy) or state_param_matches?(conn) do
+      run_handle_callback(conn, strategy)
     else
-      true -> run_handle_callback(conn, strategy)
+      add_state_mismatch_error(conn, strategy)
     end
+  end
+
+  # Whether the state check is skipped for this request. Only a strategy can
+  # skip it, with `ignores_csrf_attack: true` in its default options. A
+  # provider option can turn the check back on (`ignores_csrf_attack: false`)
+  # but never off, so configuration cannot weaken a strategy that enforces it.
+  # Strategies that offer the check as an opt-in can call this to confirm the
+  # running core supports it.
+  @doc false
+  @spec ignores_csrf_attack?(Plug.Conn.t(), module()) :: boolean()
+  def ignores_csrf_attack?(conn, strategy) do
+    strategy_option(strategy, :ignores_csrf_attack, false) == true and
+      provider_option(conn, :ignores_csrf_attack) != false
   end
 
   defp handle_callback_result(%{halted: true} = conn, _), do: conn
@@ -417,7 +444,7 @@ defmodule Ueberauth.Strategy do
   end
 
   defp maybe_add_state_param(conn, strategy) do
-    if get_ignores_csrf_attack_option(strategy) do
+    if ignores_csrf_attack?(conn, strategy) do
       conn
     else
       add_state_param(conn, strategy)
@@ -432,14 +459,20 @@ defmodule Ueberauth.Strategy do
     strategy_option(strategy, :state_param_cookie_max_age, @state_param_cookie_max_age)
   end
 
-  defp get_ignores_csrf_attack_option(strategy) do
-    strategy_option(strategy, :ignores_csrf_attack, false)
-  end
-
   defp strategy_option(strategy, name, fallback) do
     strategy
     |> apply(:default_options, [])
     |> Keyword.get(name, fallback)
+  end
+
+  # Read the provider options directly: the strategy can run without them.
+  defp provider_option(conn, name) do
+    options = conn.private[:ueberauth_request_options] || %{}
+
+    case options[:options] do
+      options when is_list(options) -> Keyword.get(options, name)
+      _ -> nil
+    end
   end
 
   defp add_state_param(conn, strategy) do

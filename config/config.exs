@@ -13,6 +13,8 @@ config :ueberauth, Ueberauth,
     test_with_defaults:
       {Ueberauth.Strategy.Test, [uid: "configured-uid", info: %{email: "configured@example.com"}]},
     post_callback: {Support.SimpleCallback, [callback_methods: ["POST"]]},
+    post_by_default: {Support.PostByDefault, []},
+    post_by_default_with_get: {Support.PostByDefault, [callback_methods: ["get"]]},
     post_callback_and_same_request_path:
       {Support.SimpleCallback,
        [
