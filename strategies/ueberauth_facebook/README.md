@@ -81,11 +81,11 @@ Depending on the configured URL you can initialize the request through:
 
     /auth/facebook
 
-Or with options (`auth_type`, `scope`, `locale`, `display`):
+Or with options (`auth_type`, `locale`, `display`):
 
-    /auth/facebook?scope=email,public_profile
+    /auth/facebook?display=popup
 
-By default the requested scope is "public_profile". Scope can be configured either explicitly as a `scope` query value on the request path or in your configuration:
+By default the requested scope is "email,public_profile". Scope is configured in your configuration:
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -93,6 +93,19 @@ config :ueberauth, Ueberauth,
     facebook: {Ueberauth.Strategy.Facebook, [default_scope: "email,public_profile,user_friends"]}
   ]
 ```
+
+A `scope` query value on the request path (`/auth/facebook?scope=email,user_friends`) is ignored unless you allow it, because anyone can put it in a sign-in link.
+This also applies when `allowed_request_params` includes `:scope`.
+To let requests choose from a set of scopes, list them in `allowed_scopes`; a request asking for any other scope gets `default_scope`:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    facebook: {Ueberauth.Strategy.Facebook, [allowed_scopes: ["email", "public_profile", "user_friends"]]}
+  ]
+```
+
+`allowed_scopes: :any` accepts any `scope` query value, as earlier versions did. With ueberauth 0.11, which has no `Ueberauth.Strategy.Helpers.request_scope/3`, the `scope` query value is always ignored and `allowed_scopes` has no effect.
 
 Additionally you can now specify the `display` param to pass to Facebook:
 
@@ -122,6 +135,16 @@ See [Graph API Reference > User](https://developers.facebook.com/docs/graph-api/
 
 Keep `picture.type(large)` in a custom `profile_fields` list to fill `info.image` with the user's profile picture.
 Without it, `info.image` falls back to a public picture URL, which Facebook now answers with a placeholder.
+
+## Upgrading
+
+### From 0.10
+
+`default_scope` is now always sent to Facebook, including when a custom `allowed_request_params` leaves out `:scope`.
+Before, such a configuration sent no `scope` parameter.
+To keep asking for no extra permissions, set `default_scope` to the scopes you want, for example `default_scope: "public_profile"`.
+
+The `scope` request parameter is also ignored unless you set `allowed_scopes` (see [Calling](#calling)).
 
 ## Copyright and License
 

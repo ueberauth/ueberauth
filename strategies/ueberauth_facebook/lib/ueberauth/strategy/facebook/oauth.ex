@@ -22,7 +22,7 @@ defmodule Ueberauth.Strategy.Facebook.OAuth do
     site: "https://graph.facebook.com",
     authorize_url: "https://www.facebook.com/dialog/oauth",
     token_url: "/oauth/access_token",
-    token_method: :get
+    token_method: :post
   ]
 
   @doc """

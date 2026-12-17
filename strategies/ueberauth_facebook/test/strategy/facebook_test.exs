@@ -78,6 +78,9 @@ defmodule Ueberauth.Strategy.FacebookTest do
 
   defp oauth2_get_token!(client, code: "fetch_error_code"), do: token(client, "fetch_error_token")
 
+  defp oauth2_get_token!(client, code: "expired_code"), do: token(client, "expired_token")
+  defp oauth2_get_token!(client, code: "forbidden_code"), do: token(client, "forbidden_token")
+
   defp oauth2_get_token!(client, code: "token_error_code"),
     do:
       token(client, %{"error" => "invalid_grant", "error_description" => "The code has expired"})
@@ -109,6 +112,18 @@ defmodule Ueberauth.Strategy.FacebookTest do
 
   defp oauth2_get(%{token: %{access_token: "fetch_error_token"}}, _path),
     do: {:error, %OAuth2.Error{reason: :timeout}}
+
+  # OAuth2 returns 4xx and 5xx responses as {:error, %OAuth2.Response{}}.
+  defp oauth2_get(%{token: %{access_token: "expired_token"}}, _path),
+    do: error_response(401, %{"error" => %{"message" => "Session has expired"}})
+
+  defp oauth2_get(%{token: %{access_token: "forbidden_token"}}, _path),
+    do: error_response(403, %{"error" => %{"message" => "secret detail"}})
+
+  defp error_response(code, body),
+    do:
+      {:error,
+       %OAuth2.Response{status_code: code, body: body, headers: [{"x-fb-trace-id", "secret"}]}}
 
   defp user_query(path) do
     assert "/me?" <> query = path
@@ -150,14 +165,12 @@ defmodule Ueberauth.Strategy.FacebookTest do
     test "passes allowed request params through to the redirect" do
       conn =
         test_conn(:get, "/auth/facebook", %{
-          scope: "email",
           display: "popup",
           auth_type: "rerequest",
           locale: "es"
         })
 
       assert %{
-               "scope" => "email",
                "display" => "popup",
                "auth_type" => "rerequest",
                "locale" => "es"
@@ -190,10 +203,58 @@ defmodule Ueberauth.Strategy.FacebookTest do
     end
 
     test "request params take precedence over strategy options" do
-      conn = test_conn(:get, "/auth/facebook", %{scope: "user_friends", display: "page"})
-      routes = set_options(Ueberauth.routes(), conn, default_scope: "email", display: "touch")
+      conn = test_conn(:get, "/auth/facebook", %{display: "page"})
+      routes = set_options(Ueberauth.routes(), conn, display: "touch")
 
-      assert %{"scope" => "user_friends", "display" => "page"} =
+      assert %{"display" => "page"} = conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "ignores the scope request param by default" do
+      conn = test_conn(:get, "/auth/facebook", %{scope: "user_friends"})
+
+      assert %{"scope" => "email,public_profile"} =
+               conn |> Ueberauth.call(Ueberauth.init([])) |> redirect_query()
+    end
+
+    test "uses an allowed scope request param" do
+      conn = test_conn(:get, "/auth/facebook", %{scope: "email,user_friends"})
+      options = [allowed_scopes: ["email", "public_profile", "user_friends"]]
+      routes = set_options(Ueberauth.routes(), conn, options)
+
+      assert %{"scope" => "email,user_friends"} =
+               conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "uses default_scope when the scope request param is not allowed" do
+      conn = test_conn(:get, "/auth/facebook", %{scope: "email,user_photos"})
+      options = [allowed_scopes: ["email", "public_profile", "user_friends"]]
+      routes = set_options(Ueberauth.routes(), conn, options)
+
+      assert %{"scope" => "email,public_profile"} =
+               conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "ignores the scope request param when allowed_request_params lists :scope" do
+      conn = test_conn(:get, "/auth/facebook", %{scope: "user_friends"})
+      routes = set_options(Ueberauth.routes(), conn, allowed_request_params: [:scope])
+
+      assert %{"scope" => "email,public_profile"} =
+               conn |> Ueberauth.call(routes) |> redirect_query()
+    end
+
+    test "sends no scope param without a default_scope, even when :scope is allowed" do
+      conn = test_conn(:get, "/auth/facebook", %{scope: "user_friends"})
+      options = [allowed_request_params: [:scope], default_scope: nil]
+      routes = set_options(Ueberauth.routes(), conn, options)
+
+      refute Map.has_key?(conn |> Ueberauth.call(routes) |> redirect_query(), "scope")
+    end
+
+    test "sends default_scope when allowed_request_params does not list :scope" do
+      conn = test_conn(:get, "/auth/facebook", %{})
+      routes = set_options(Ueberauth.routes(), conn, allowed_request_params: [:display])
+
+      assert %{"scope" => "email,public_profile"} =
                conn |> Ueberauth.call(routes) |> redirect_query()
     end
 
@@ -345,6 +406,20 @@ defmodule Ueberauth.Strategy.FacebookTest do
              } = failure
     end
 
+    test "reports the get_token_error message as text rather than an exception struct", ctx do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} =
+               Ueberauth.call(callback_conn("raise_code", ctx), Ueberauth.init([]))
+
+      assert %Ueberauth.Failure{
+               errors: [
+                 %Ueberauth.Failure.Error{
+                   message_key: "get_token_error",
+                   message: "Connection refused"
+                 }
+               ]
+             } = failure
+    end
+
     test "fails with get_token_error when requesting the token raises", ctx do
       assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} =
                Ueberauth.call(callback_conn("raise_code", ctx), Ueberauth.init([]))
@@ -362,6 +437,29 @@ defmodule Ueberauth.Strategy.FacebookTest do
                errors: [%Ueberauth.Failure.Error{message_key: "OAuth2"}]
              } =
                failure
+    end
+
+    test "reports a 401 from the user request as unauthorized", ctx do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} =
+               Ueberauth.call(callback_conn("expired_code", ctx), Ueberauth.init([]))
+
+      assert %Ueberauth.Failure{
+               errors: [%Ueberauth.Failure.Error{message_key: "token", message: "unauthorized"}]
+             } = failure
+    end
+
+    test "reports another error status from the user request without the body", ctx do
+      assert %Plug.Conn{assigns: %{ueberauth_failure: failure}} =
+               Ueberauth.call(callback_conn("forbidden_code", ctx), Ueberauth.init([]))
+
+      assert %Ueberauth.Failure{
+               errors: [
+                 %Ueberauth.Failure.Error{
+                   message_key: "OAuth2",
+                   message: "Facebook responded with status 403"
+                 }
+               ]
+             } = failure
     end
   end
 

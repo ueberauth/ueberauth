@@ -1,6 +1,18 @@
 defmodule Ueberauth.Strategy.Facebook do
   @moduledoc """
   Facebook Strategy for Überauth.
+
+  ## Scopes
+
+  The requested scope is the `:default_scope` option (comma separated,
+  `"email,public_profile"` by default). The `scope` request parameter
+  (`/auth/facebook?scope=email,user_friends`) is ignored by default, because
+  anyone can put it in a sign-in link, even when `:allowed_request_params`
+  lists `:scope`. Set `:allowed_scopes` to a list such as
+  `["email", "public_profile", "user_friends"]` to accept a parameter whose
+  scopes are all in the list (any other request gets `:default_scope`), or to
+  `:any` to accept any value, as earlier versions did. See
+  `Ueberauth.Strategy.Helpers.request_scope/3`.
   """
 
   use Ueberauth.Strategy,
@@ -10,7 +22,6 @@ defmodule Ueberauth.Strategy.Facebook do
     uid_field: :id,
     allowed_request_params: [
       :auth_type,
-      :scope,
       :locale,
       :display
     ]
@@ -33,10 +44,11 @@ defmodule Ueberauth.Strategy.Facebook do
     params =
       conn.params
       |> maybe_replace_param(conn, "auth_type", :auth_type)
-      |> maybe_replace_param(conn, "scope", :default_scope)
       |> maybe_replace_param(conn, "display", :display)
+      |> Map.delete("scope")
       |> Enum.filter(fn {k, _v} -> Enum.member?(allowed_params, k) end)
       |> Enum.map(fn {k, v} -> {String.to_existing_atom(k), v} end)
+      |> with_scope(conn)
       |> Keyword.put(:redirect_uri, callback_url(conn))
       |> with_state_param(conn)
 
@@ -66,7 +78,7 @@ defmodule Ueberauth.Strategy.Facebook do
         fetch_user(conn, client, config)
       end
     rescue
-      e -> set_errors!(conn, [error("get_token_error", e)])
+      e -> set_errors!(conn, [error("get_token_error", Exception.message(e))])
     end
   end
 
@@ -155,13 +167,17 @@ defmodule Ueberauth.Strategy.Facebook do
     query = user_query(conn, client.token, config)
     path = "/me?#{query}"
 
+    # OAuth2 returns 4xx and 5xx responses as {:error, %OAuth2.Response{}}.
     case OAuth2.Client.get(client, path) do
-      {:ok, %OAuth2.Response{status_code: 401, body: _body}} ->
-        set_errors!(conn, [error("token", "unauthorized")])
-
       {:ok, %OAuth2.Response{status_code: status_code, body: user}}
       when status_code in 200..399 ->
         put_private(conn, :facebook_user, user)
+
+      {:error, %OAuth2.Response{status_code: 401}} ->
+        set_errors!(conn, [error("token", "unauthorized")])
+
+      {:error, %OAuth2.Response{status_code: status_code}} ->
+        set_errors!(conn, [error("OAuth2", "Facebook responded with status #{status_code}")])
 
       {:error, %OAuth2.Error{reason: reason}} ->
         set_errors!(conn, [error("OAuth2", reason)])
@@ -214,6 +230,27 @@ defmodule Ueberauth.Strategy.Facebook do
 
   defp option(nil, conn, key), do: option(conn, key)
   defp option(value, _conn, _key), do: value
+
+  # The scope param goes through request_scope/3 even when
+  # :allowed_request_params lists :scope, so only :allowed_scopes can let it in.
+  defp with_scope(params, conn) do
+    case request_scope_or_default(conn, option(conn, :default_scope), ",") do
+      nil -> params
+      scope -> Keyword.put(params, :scope, scope)
+    end
+  end
+
+  # Ueberauth.Strategy.Helpers.request_scope/3 is not in ueberauth 0.11. With
+  # that core the scope request param is ignored and the default is used.
+  defp request_scope_or_default(conn, default, separator) do
+    helpers = Ueberauth.Strategy.Helpers
+
+    if Code.ensure_loaded?(helpers) and function_exported?(helpers, :request_scope, 3) do
+      helpers.request_scope(conn, default, separator)
+    else
+      default
+    end
+  end
 
   defp maybe_replace_param(params, conn, name, config_key) do
     if params[name] || is_nil(option(params[name], conn, config_key)) do

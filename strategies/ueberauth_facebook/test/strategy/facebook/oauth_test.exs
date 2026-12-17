@@ -1,5 +1,8 @@
 defmodule Ueberauth.Strategy.Facebook.OAuthTest do
-  use ExUnit.Case, async: true
+  # Mock replaces modules globally, so this cannot run concurrently.
+  use ExUnit.Case, async: false
+
+  import Mock
 
   alias Ueberauth.Strategy.Facebook.OAuth
 
@@ -11,7 +14,7 @@ defmodule Ueberauth.Strategy.Facebook.OAuthTest do
                site: "https://graph.facebook.com",
                authorize_url: "https://www.facebook.com/dialog/oauth",
                token_url: "/oauth/access_token",
-               token_method: :get,
+               token_method: :post,
                strategy: OAuth
              } = OAuth.client()
     end
@@ -73,6 +76,27 @@ defmodule Ueberauth.Strategy.Facebook.OAuthTest do
       assert Enum.any?(result.headers, fn {k, v} ->
                String.downcase(k) == "accept" and v == "application/json"
              end)
+    end
+  end
+
+  describe "get_token!/2" do
+    test "sends the code and client secret in a POST body, not in the URL" do
+      test_pid = self()
+
+      request = fn method, _client, url, body, _headers, _opts ->
+        send(test_pid, {:token_request, method, url, body})
+        {:ok, %OAuth2.Response{status_code: 200, body: %{"access_token" => "tok"}}}
+      end
+
+      with_mock OAuth2.Request, request: request do
+        OAuth.get_token!(code: "abc")
+      end
+
+      assert_received {:token_request, :post, url, body}
+      refute url =~ "client_secret"
+      refute url =~ "abc"
+      assert body["client_secret"] == "client_secret"
+      assert body["code"] == "abc"
     end
   end
 end
