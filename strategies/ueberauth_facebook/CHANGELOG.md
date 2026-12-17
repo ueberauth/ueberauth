@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0](https://github.com/ueberauth/ueberauth/compare/ueberauth_facebook-v0.10.1...ueberauth_facebook-v0.11.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ueberauth_facebook:** the ?scope= request parameter is ignored by default and default_scope is always requested, including when allowed_request_params lists :scope. Set allowed_scopes: ["email", "public_profile", "user_friends"] to let requests pick from those scopes, or allowed_scopes: :any to accept any scope param as before.
+* **ueberauth_facebook:** default_scope ("email,public_profile" unless configured) is now always sent to Facebook, including when a custom allowed_request_params leaves out :scope. To keep asking for no extra permissions, set default_scope to the scopes you want, for example default_scope: "public_profile".
+
+### Bug Fixes
+
+* **ueberauth_facebook:** ignore the scope request parameter unless allowed ([4cb45ba](https://github.com/ueberauth/ueberauth/commit/4cb45baccfd51b063617ff9cc6b44f9e2f715616))
+* **ueberauth_facebook:** report expired tokens as unauthorized ([4cb45ba](https://github.com/ueberauth/ueberauth/commit/4cb45baccfd51b063617ff9cc6b44f9e2f715616))
+* **ueberauth_facebook:** report token errors as text ([4cb45ba](https://github.com/ueberauth/ueberauth/commit/4cb45baccfd51b063617ff9cc6b44f9e2f715616))
+* **ueberauth_facebook:** request tokens with POST ([4cb45ba](https://github.com/ueberauth/ueberauth/commit/4cb45baccfd51b063617ff9cc6b44f9e2f715616))
+
+
+### Documentation
+
+* **ueberauth_facebook:** note that default_scope is always sent ([4cb45ba](https://github.com/ueberauth/ueberauth/commit/4cb45baccfd51b063617ff9cc6b44f9e2f715616))
+
 ## [0.10.1](https://github.com/ueberauth/ueberauth/compare/ueberauth_facebook-v0.10.0...ueberauth_facebook-v0.10.1) (2026-12-16)
 
 
