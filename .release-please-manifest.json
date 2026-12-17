@@ -4,7 +4,7 @@
   "strategies/ueberauth_facebook": "0.10.1",
   "strategies/ueberauth_github": "0.8.3",
   "strategies/ueberauth_google": "0.13.0",
-  "strategies/ueberauth_identity": "0.4.2",
+  "strategies/ueberauth_identity": "0.5.0",
   "strategies/ueberauth_slack": "0.7.0",
   "strategies/ueberauth_twitter": "0.4.1",
   "strategies/ueberauth_vk": "0.3.1"
