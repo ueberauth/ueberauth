@@ -76,7 +76,8 @@ You can customize [multiple fields](https://vk.com/dev/auth_sites), such as `def
 
 ### Scope
 
-By default the requested scope is `"public_profile"`. Scope can be configured either explicitly as a `scope` query value on the request path or in your configuration:
+By default no scope is requested (`default_scope: ""`), which gives access to the user's public profile. Configure the
+scopes to request with `default_scope`, separated by commas:
 
 ```elixir
 config :ueberauth, Ueberauth,
@@ -84,6 +85,22 @@ config :ueberauth, Ueberauth,
     vk: {Ueberauth.Strategy.VK, [default_scope: "friends,video,offline"]}
   ]
 ```
+
+A `scope` query value on the request path (`/auth/vk?scope=email,friends`) is ignored unless you allow it, because
+anyone can put it in a sign-in link. This also applies when `allowed_request_params` includes `:scope`.
+To let requests choose from a set of scopes, list them in `allowed_scopes`; a request asking for any other scope gets
+`default_scope`:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    vk: {Ueberauth.Strategy.VK, [allowed_scopes: ["email", "friends", "offline"]]}
+  ]
+```
+
+`allowed_scopes: :any` accepts any `scope` query value, as earlier versions did. With ueberauth 0.11, which has no
+`Ueberauth.Strategy.Helpers.request_scope/3`, the `scope` query value is always ignored and `allowed_scopes` has no
+effect.
 
 ### Profile Fields
 
@@ -97,6 +114,18 @@ config :ueberauth, Ueberauth,
 ```
 
 See [VK API Method Reference > User](https://vk.com/dev/users.get) for full list of fields.
+
+### API Version
+
+The strategy calls `users.get` with VK API version `5.124` by default. Set `api_version` to use another 5.x version,
+for example when VK retires the default:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    vk: {Ueberauth.Strategy.VK, [api_version: "5.199"]}
+  ]
+```
 
 ### State
 
@@ -114,20 +143,40 @@ This state will be passed to you in the callback as `/auth/vk?state=<session_id>
 Ueberauth sets `state` itself to protect against CSRF, so a custom state is only sent when the provider is configured with
 `ignores_csrf_attack: true`. Otherwise Ueberauth's own value is used and checked against a signed cookie in the callback.
 
+### Email
+
+VK returns the user's email address in the token response when the `email` scope is granted, but does not document
+whether the address has been verified. `info.email` is therefore `nil` by default. The address is still available in
+`extra.raw_info.token.other_params["email"]`.
+
+To report it in `info.email` anyway, for example when you only display it, set `allow_unverified_email: true`:
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    vk: {Ueberauth.Strategy.VK, [default_scope: "email", allow_unverified_email: true]}
+  ]
+```
+
 ### UID Field
 
-You can use alternate fields to identify users. For example, you can use `email`.
+By default the uid is the user's numeric VK id (`uid_field: :uid`). If `users.get` returns no id, the callback fails
+with the `"missing_uid"` error.
+
+You can use `uid_field: :email` instead. It needs the `email` scope and `allow_unverified_email: true`; otherwise, or
+when VK returns no email, the callback fails with the `"missing_email"` error. Email addresses are unverified and can
+change, so prefer the default id to link accounts.
 
 ```elixir
 config :ueberauth, Ueberauth,
   providers: [
     vk: {Ueberauth.Strategy.VK, [
       default_scope: "email",
+      allow_unverified_email: true,
       uid_field: :email
     ]}
   ]
 ```
-
 
 ## License
 

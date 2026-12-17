@@ -47,7 +47,7 @@ defmodule UeberauthVK.Mixfile do
     [
       # Auth:
       ueberauth_dep(),
-      {:oauth2, "~> 1.0 or ~> 2.0"},
+      {:oauth2, "~> 2.1"},
 
       # Tests:
       {:mock, "~> 0.3", only: :test},
@@ -87,7 +87,7 @@ defmodule UeberauthVK.Mixfile do
   # HEX_PUBLISH to build the package against the published Hex release.
   defp ueberauth_dep do
     if System.get_env("HEX_PUBLISH"),
-      do: {:ueberauth, "~> 0.7"},
+      do: {:ueberauth, "~> 0.11"},
       else: {:ueberauth, path: "../.."}
   end
 end

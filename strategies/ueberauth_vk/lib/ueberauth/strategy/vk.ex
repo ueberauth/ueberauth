@@ -48,6 +48,28 @@ defmodule Ueberauth.Strategy.VK do
 
   You can customize [multiple fields](https://vk.com/dev/auth_sites), such as `default_scope`, `default_display`, `default_state`, `profile_fields`, `uid_field`
 
+    * `:allow_unverified_email` - by default `info.email` is `nil`. VK sends the
+      email address (with the `email` scope) in the token response, and does not
+      document whether it has been verified, so the strategy does not report it.
+      Set to `true` to report it anyway, for example when you only display it.
+      The address is always available in `extra.raw_info.token.other_params`.
+    * `:allowed_scopes` - the `scope` request parameter is ignored by default,
+      because anyone can put it in a sign-in link, even when
+      `:allowed_request_params` lists `:scope`; `:default_scope` is requested
+      instead. Set `:allowed_scopes` to a list such as `["email", "friends"]` to
+      accept a comma-separated parameter whose scopes are all in the list, or to
+      `:any` to accept any value, as earlier versions did. See
+      `Ueberauth.Strategy.Helpers.request_scope/3`. With ueberauth 0.11, which
+      does not have that function, the parameter is always ignored.
+    * `:api_version` - the VK API version (`v`) used to call `users.get`.
+      Defaults to `"5.124"`. Set it to a newer version when VK retires this one;
+      the strategy reads the 5.x response format.
+    * `:uid_field` - the `users.get` field to use as the uid. The default `:uid`
+      is the user's numeric VK id. `:email` uses the email address from the token
+      response, which needs `allow_unverified_email: true` and the `email` scope;
+      otherwise the callback fails with the `"missing_email"` error. Email
+      addresses can change, so prefer the default.
+
   Ueberauth sets the `state` param itself to protect against CSRF, so `default_state`
   and a `state` query param only take effect when the provider is configured with
   `ignores_csrf_attack: true`.
@@ -58,29 +80,36 @@ defmodule Ueberauth.Strategy.VK do
             default_scope: "email,friends,video,offline",
             default_display: "popup",
             default_state: "secret-state-value",
-            uid_field: :email
+            profile_fields: "photo_200"
           ] }
         ]
 
-  Default is empty ("") which "Grants read-only access to public information (includes public user profile info, public repository info, and gists)"
+  The default `default_scope` is empty (""), which requests no extra permissions.
 
   """
 
   use Ueberauth.Strategy,
+    allow_unverified_email: false,
+    api_version: "5.124",
     default_scope: "",
     default_display: "page",
     default_state: "",
     profile_fields: "",
-    uid_field: :id,
+    uid_field: :uid,
     allowed_request_params: [
       :display,
-      :scope,
       :state
     ]
 
   alias OAuth2.{Client, Error, Response}
   alias Ueberauth.Auth.{Info, Credentials, Extra}
   alias Ueberauth.Strategy.VK.OAuth
+
+  @form_headers [
+    {"accept", "application/json"},
+    {"content-type", "application/x-www-form-urlencoded"}
+  ]
+  @users_get_url "https://api.vk.com/method/users.get"
 
   @doc """
   Handles initial request for VK authentication.
@@ -94,11 +123,11 @@ defmodule Ueberauth.Strategy.VK do
     authorize_url =
       conn.params
       |> maybe_replace_param(conn, "auth_type", :auth_type)
-      |> maybe_replace_param(conn, "scope", :default_scope)
       |> maybe_replace_param(conn, "display", :default_display)
       |> maybe_replace_param(conn, "state", :default_state)
       |> Enum.filter(fn {k, _} -> Enum.member?(allowed_params, k) end)
       |> Enum.map(fn {k, v} -> {String.to_existing_atom(k), v} end)
+      |> with_scope(conn)
       |> with_state_param(conn)
       |> Keyword.put(:redirect_uri, callback_url(conn))
       |> OAuth.authorize_url!()
@@ -109,7 +138,7 @@ defmodule Ueberauth.Strategy.VK do
   @doc """
   Handles the callback from VK.
   """
-  def handle_callback!(%Plug.Conn{params: %{"code" => _}} = conn) do
+  def handle_callback!(%Plug.Conn{params: %{"code" => code}} = conn) when is_binary(code) do
     {code, state} = parse_params(conn)
     opts = [redirect_uri: callback_url(conn)]
 
@@ -119,7 +148,10 @@ defmodule Ueberauth.Strategy.VK do
     end
   end
 
-  @doc false
+  def handle_callback!(%Plug.Conn{params: %{"code" => _code}} = conn) do
+    set_errors!(conn, [error("invalid_code", "Code must be a string")])
+  end
+
   def handle_callback!(conn) do
     set_errors!(conn, [error("missing_code", "No code received")])
   end
@@ -134,14 +166,16 @@ defmodule Ueberauth.Strategy.VK do
   @doc """
   Fetches the uid field from the response.
 
-  VK returns the email with the access token rather than on the user, so
-  `uid_field: :email` reads it from there.
+  With the default `uid_field: :uid` the uid is the user's numeric VK id, the
+  `id` field of the `users.get` response (`uid` in API versions before 5.0).
+  If the field is missing the callback fails with the `"missing_uid"` error.
+
+  With `uid_field: :email` the uid is the email address from the token
+  response, only when `allow_unverified_email: true` is set (see `info/1`);
+  otherwise the callback fails with the `"missing_email"` error.
   """
   def uid(conn) do
-    conn
-    |> option(:uid_field)
-    |> to_string()
-    |> fetch_uid(conn)
+    fetch_uid(conn, conn.private.vk_user)
   end
 
   @doc """
@@ -150,16 +184,10 @@ defmodule Ueberauth.Strategy.VK do
   def credentials(conn) do
     token = conn.private.vk_token
 
-    scopes =
-      String.split(
-        token.other_params["scope"] || "",
-        ","
-      )
-
     %Credentials{
-      expires: token.expires_at == nil,
+      expires: token.expires_at != nil,
       expires_at: token.expires_at,
-      scopes: scopes,
+      scopes: scopes(token.other_params["scope"]),
       token: token.access_token
     }
   end
@@ -167,6 +195,10 @@ defmodule Ueberauth.Strategy.VK do
   @doc """
   Fetches the fields to populate the info section of the
   `Ueberauth.Auth` struct.
+
+  `email` is `nil` unless the provider is configured with
+  `allow_unverified_email: true`, because VK does not say whether the address
+  it returns has been verified.
   """
   def info(conn) do
     token = conn.private.vk_token
@@ -175,13 +207,13 @@ defmodule Ueberauth.Strategy.VK do
     %Info{
       first_name: user["first_name"],
       last_name: user["last_name"],
-      email: token.other_params["email"],
+      email: email(conn, token),
       name: fetch_name(user),
       image: fetch_image(user),
-      location: user["city"],
+      location: location(user["city"]),
       description: user["about"],
       urls: %{
-        vk: "https://vk.com/id" <> to_string(user["id"])
+        vk: "https://vk.com/id" <> to_string(user_id(user))
       }
     }
   end
@@ -207,10 +239,19 @@ defmodule Ueberauth.Strategy.VK do
     {code, nil}
   end
 
-  defp fetch_uid("email", conn), do: conn.private.vk_token.other_params["email"]
-  defp fetch_uid(field, conn), do: conn.private.vk_user[field]
+  defp scopes(scope) when is_binary(scope) and scope != "", do: String.split(scope, ",")
+  defp scopes(_scope), do: []
 
-  defp fetch_name(user), do: user["first_name"] <> " " <> user["last_name"]
+  # users.get returns the city as %{"id" => _, "title" => _} since API 5.0.
+  defp location(%{"title" => title}) when is_binary(title), do: title
+  defp location(_city), do: nil
+
+  defp fetch_name(user) do
+    case Enum.filter([user["first_name"], user["last_name"]], &(is_binary(&1) and &1 != "")) do
+      [] -> nil
+      names -> Enum.join(names, " ")
+    end
+  end
 
   defp fetch_image(user) do
     user_photo =
@@ -233,13 +274,13 @@ defmodule Ueberauth.Strategy.VK do
 
     client = OAuth.client(token: token)
 
-    case Client.get(client, user_query(conn)) do
+    case Client.post(client, @users_get_url, user_params(conn), @form_headers) do
       {:ok, %Response{status_code: status_code, body: %{"response" => [user | _]}}}
-      when status_code in 200..399 ->
-        put_private(conn, :vk_user, user)
+      when status_code in 200..399 and is_map(user) ->
+        put_user(conn, user)
 
-      {:ok, %Response{body: %{"error" => %{"error_msg" => message}}}} ->
-        set_errors!(conn, [error("vk", message)])
+      {:ok, %Response{body: %{"error" => vk_error}}} ->
+        set_errors!(conn, [error("vk", vk_error_message(vk_error))])
 
       {:error, %Response{status_code: 401}} ->
         set_errors!(conn, [error("token", "unauthorized")])
@@ -248,21 +289,58 @@ defmodule Ueberauth.Strategy.VK do
         set_errors!(conn, [error("OAuth2", "unexpected status #{status_code}")])
 
       {:error, %Error{reason: reason}} ->
-        set_errors!(conn, [error("OAuth2", reason)])
+        set_errors!(conn, [error("OAuth2", OAuth.reason_message(reason))])
+
+      _ ->
+        set_errors!(conn, [error("vk", "Unexpected users.get response")])
     end
   end
 
-  defp user_query(conn) do
-    query =
-      conn
-      |> query_params(:locale)
-      |> Map.merge(query_params(conn, :profile))
-      |> Map.merge(query_params(conn, :user_id))
-      |> Map.merge(query_params(conn, :access_token))
-      |> Map.merge(query_params(conn, :version))
-      |> URI.encode_query()
+  defp vk_error_message(%{"error_msg" => message}) when is_binary(message), do: message
+  defp vk_error_message(_vk_error), do: "VK returned an error"
 
-    "https://api.vk.com/method/users.get?#{query}"
+  defp put_user(conn, user) do
+    cond do
+      not is_nil(fetch_uid(conn, user)) ->
+        put_private(conn, :vk_user, user)
+
+      uid_field(conn) == "email" ->
+        set_errors!(conn, [
+          error("missing_email", "No email address is available to use as the uid")
+        ])
+
+      true ->
+        set_errors!(conn, [error("missing_uid", "VK returned no user id")])
+    end
+  end
+
+  defp fetch_uid(conn, user) do
+    case uid_field(conn) do
+      "email" -> email(conn, conn.private.vk_token)
+      "uid" -> user_id(user)
+      uid_field -> user[uid_field]
+    end
+  end
+
+  defp uid_field(conn), do: conn |> option(:uid_field) |> to_string()
+
+  # VK documents no verification flag for the email in the token response.
+  defp email(conn, token) do
+    if option(conn, :allow_unverified_email) == true, do: token.other_params["email"]
+  end
+
+  # users.get returns the id as "id" since API 5.0 and as "uid" before it.
+  defp user_id(user), do: user["id"] || user["uid"]
+
+  # Sent as a POST form body so the access token is not in the URL, where
+  # proxies and HTTP client logs record it.
+  defp user_params(conn) do
+    conn
+    |> query_params(:locale)
+    |> Map.merge(query_params(conn, :profile))
+    |> Map.merge(query_params(conn, :user_id))
+    |> Map.merge(query_params(conn, :access_token))
+    |> Map.merge(query_params(conn, :version))
   end
 
   defp query_params(conn, :profile) do
@@ -287,8 +365,26 @@ defmodule Ueberauth.Strategy.VK do
     %{"access_token" => conn.private.vk_token.access_token}
   end
 
-  defp query_params(_conn, :version) do
-    %{"v" => "5.124"}
+  defp query_params(conn, :version) do
+    %{"v" => option(conn, :api_version)}
+  end
+
+  # VK separates scopes with commas.
+  defp with_scope(params, conn) do
+    scope = request_scope_or_default(conn, option(conn, :default_scope), ",")
+    Keyword.put(params, :scope, scope)
+  end
+
+  # Ueberauth.Strategy.Helpers.request_scope/3 is not in ueberauth 0.11. With
+  # that core the scope request param is ignored and the default is used.
+  defp request_scope_or_default(conn, default, separator) do
+    helpers = Ueberauth.Strategy.Helpers
+
+    if Code.ensure_loaded?(helpers) and function_exported?(helpers, :request_scope, 3) do
+      helpers.request_scope(conn, default, separator)
+    else
+      default
+    end
   end
 
   defp option(conn, key) do
