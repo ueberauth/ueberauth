@@ -170,6 +170,16 @@ config :ueberauth, Ueberauth,
   ]
 ```
 
+## Troubleshooting
+
+### `missing_code` (No code received)
+
+`Ueberauth.Strategy.Google.handle_callback!/1` returns `missing_code` when the callback reaches the strategy without a `code` parameter. For example, if a user declines authorization, Google can return `error=access_denied` without a code. An intermediate redirect that drops the `code` parameter can produce the same failure.
+
+If `conn.assigns.ueberauth_failure` is present, check its `errors` list in your callback action. When an error has `message_key: "missing_code"`, offer the user a chance to sign in again.
+
+To diagnose the failure, check whether `conn.params` contains `"code"` or an OAuth `"error"` and whether any redirects preserve the query parameters. Log only whether each parameter is present. Never log the full callback URL, authorization codes, state values, or tokens.
+
 ## Copyright and License
 
 Copyright (c) 2015 Sean Callan
