@@ -393,6 +393,15 @@ defmodule Ueberauth.Strategy.GoogleTest do
       refute location =~ "hl="
     end
 
+    test "handle_callback! fails when the code is missing", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "missing_code", message: "No code received"}] = callback.(%{})
+    end
+
+    test "handle_callback! reports a missing code when access is denied", %{callback: callback} do
+      assert [%Ueberauth.Failure.Error{message_key: "missing_code", message: "No code received"}] =
+               callback.(%{"error" => "access_denied"})
+    end
+
     test "handle_callback! fails on a code param that is not a string", %{callback: callback} do
       assert [%Ueberauth.Failure.Error{message_key: "invalid_code"}] = callback.(%{"code" => ["x"]})
     end
