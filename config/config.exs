@@ -6,6 +6,8 @@ config :ueberauth, Ueberauth,
     redirector: {Support.Redirector, []},
     with_request_path: {Support.Redirector, [request_path: "/login"]},
     with_callback_path: {Support.SimpleCallback, [callback_path: "/login_callback"]},
+    with_callback_path_trailing_slash:
+      {Support.SimpleCallback, [callback_path: "/trailing_slash_callback/"]},
     using_default_options: {Support.DefaultOptions, []},
     using_custom_options: {Support.DefaultOptions, [the_uid: "custom uid"]},
     with_errors: {Support.WithErrors, []},

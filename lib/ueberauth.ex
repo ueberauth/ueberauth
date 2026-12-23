@@ -593,7 +593,7 @@ defmodule Ueberauth do
 
     {name, {_, options}} = strategy
     default_path = Path.join(["/", base_path, to_string(name), "callback"])
-    Keyword.get(options, :callback_path, default_path)
+    String.replace_trailing(Keyword.get(options, :callback_path, default_path), "/", "")
   end
 
   defp get_callback_methods(module, options) do

@@ -107,6 +107,16 @@ defmodule UeberauthTest do
     assert auth.extra.raw_info.callback_path == "/login_callback"
   end
 
+  test "setting callback phase path with a trailing slash" do
+    for path <- ["/trailing_slash_callback", "/trailing_slash_callback/"] do
+      conn = conn(:get, path) |> SpecRouter.call(@opts)
+      auth = conn.assigns.ueberauth_auth
+
+      assert auth.provider == :with_callback_path_trailing_slash
+      assert auth.extra.raw_info.callback_path == "/trailing_slash_callback"
+    end
+  end
+
   test "setting callback phase path with multiple conn script names" do
     %Plug.Conn{} = conn = conn(:get, "/login_callback")
     conn = %Plug.Conn{conn | script_name: ["v1", "auth"]} |> SpecRouter.call(@opts)
