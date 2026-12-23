@@ -104,16 +104,16 @@ defmodule Ueberauth.Strategy.Twitter.OAuth do
     {:error, %ApiError{message: error["message"], code: error["code"]}}
   end
 
+  defp decode_response({:ok, %{status_code: status_code, body: body}}) do
+    {:error, "#{status_code}: #{inspect(body)}"}
+  end
+
   defp decode_response({:error, %{reason: reason}}) when is_binary(reason) or is_atom(reason) do
     {:error, to_string(reason)}
   end
 
   defp decode_response({:error, %{reason: reason}}) do
     {:error, inspect(reason)}
-  end
-
-  defp decode_response(error) do
-    {:error, error}
   end
 
   defp endpoint("/" <> _path = endpoint, client), do: client.site <> endpoint

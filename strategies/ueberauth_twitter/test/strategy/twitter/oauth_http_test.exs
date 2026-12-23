@@ -83,7 +83,17 @@ defmodule Ueberauth.Strategy.Twitter.OAuthHttpTest do
 
     test "returns an error for an unexpected response" do
       with_http(response(500, "boom"), fn ->
-        assert {:error, _} = OAuth.request_token([], @opts)
+        assert OAuth.request_token([], @opts) == {:error, ~s(500: "boom")}
+      end)
+    end
+
+    test "request_token!/2 raises the status and body of a non-JSON error" do
+      body = ~s(<errors><error code="415">Callback URL not approved</error></errors>)
+
+      with_http(response(403, body, "application/xml"), fn ->
+        assert_raise RuntimeError, ~r/403: .*Callback URL not approved/, fn ->
+          OAuth.request_token!([], @opts)
+        end
       end)
     end
 
