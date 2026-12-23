@@ -48,16 +48,13 @@
       client_secret: {:system, "GITHUB_CLIENT_SECRET"}
     ```
 
-5.  Include the Überauth plug in your router:
+5.  Include the Überauth plug in your controller:
 
     ```elixir
-    defmodule MyApp.Router do
-      use MyApp.Web, :router
-
-      pipeline :browser do
-        plug Ueberauth
-        ...
-       end
+    defmodule MyApp.AuthController do
+      use MyApp.Web, :controller
+      plug Ueberauth
+      ...
     end
     ```
 
