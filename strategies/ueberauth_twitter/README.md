@@ -73,12 +73,38 @@ Depending on the configured url you can initiate the request through:
 
     /auth/twitter
 
-## Development mode
+## Callback URL configuration
 
-As noted when registering your application on the Twitter Developer site, you need to explicitly specify the `oauth_callback` url.  While in development, this is an example url you need to enter.
+By default, Überauth builds the callback URL from the incoming request. With the
+Phoenix routes above, the callback path is `/auth/twitter/callback`.
+
+To set a fixed URL, add `:callback_url` to the Twitter provider in step 3 of
+[Installation](#installation).
+
+```elixir
+config :ueberauth, Ueberauth,
+  providers: [
+    twitter: {Ueberauth.Strategy.Twitter,
+              [callback_url: "https://app.example.com/auth/twitter/callback"]}
+  ]
+```
+
+Register the callback URL in your Twitter developer application settings. The
+strategy adds the OAuth `state` parameter automatically, so omit it from both
+Überauth's configuration and the URL you register with Twitter.
+
+If Twitter returns error code `415`, check that the scheme, hostname, port, and
+path of the callback URL match the URL approved for your application.
+
+### Development mode
+
+For local development, you can register these values with Twitter.
 
     Website - http://127.0.0.1
     Callback URL - http://127.0.0.1:4000/auth/twitter/callback
+
+`localhost` and `127.0.0.1` are different hostnames. With the default callback
+URL and the settings above, start sign-in at `http://127.0.0.1:4000/auth/twitter`.
 
 ## Copyright and License
 
