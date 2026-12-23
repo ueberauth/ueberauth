@@ -25,6 +25,14 @@
 - Fix the `set_errors!` example in the `Ueberauth.Strategy` docs, typos, and the Guardian link.
 - Update the locked `plug_crypto` to 2.2.1, which fixes EEF-CVE-2026-105963 / GHSA-ffw9-w85g-f2vh. Ueberauth signs the state cookie with `secret_key_base`, so applications should update `plug_crypto` as well (`mix deps.update plug_crypto`). [#220](https://github.com/ueberauth/ueberauth/pull/220)
 
+## [0.12.1](https://github.com/ueberauth/ueberauth/compare/v0.12.0...v0.12.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* match callback paths configured with a trailing slash ([#280](https://github.com/ueberauth/ueberauth/issues/280)) ([b39bee0](https://github.com/ueberauth/ueberauth/commit/b39bee05e65a123da2c46727dbd99906963281ae))
+* run the callback phase once per request ([#279](https://github.com/ueberauth/ueberauth/issues/279)) ([17d396a](https://github.com/ueberauth/ueberauth/commit/17d396ad906f48c294b8a8e34f7038df7410d2b6))
+
 ## [0.12.0](https://github.com/ueberauth/ueberauth/compare/v0.11.0...v0.12.0) (2026-12-17)
 
 
