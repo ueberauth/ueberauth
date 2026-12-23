@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3](https://github.com/ueberauth/ueberauth/compare/ueberauth_twitter-v0.4.2...ueberauth_twitter-v0.4.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ueberauth_twitter:** report non-JSON errors instead of raising ArgumentError ([#278](https://github.com/ueberauth/ueberauth/issues/278)) ([c8c1d9a](https://github.com/ueberauth/ueberauth/commit/c8c1d9af9294c6496a7087c1412ebf7b15fef55a))
+
 ## [0.4.2](https://github.com/ueberauth/ueberauth/compare/ueberauth_twitter-v0.4.1...ueberauth_twitter-v0.4.2) (2026-12-17)
 
 

@@ -6,6 +6,6 @@
   "strategies/ueberauth_google": "0.14.0",
   "strategies/ueberauth_identity": "0.5.0",
   "strategies/ueberauth_slack": "0.8.0",
-  "strategies/ueberauth_twitter": "0.4.2",
+  "strategies/ueberauth_twitter": "0.4.3",
   "strategies/ueberauth_vk": "0.4.0"
 }
