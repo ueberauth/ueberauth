@@ -101,6 +101,10 @@ defmodule Ueberauth do
         ...
       end
 
+  Plug it in one place only: a router pipeline or a controller, not both. If it
+  does run twice for the same request, the callback phase only runs the first
+  time, because OAuth codes can be used once.
+
   Its URL matching is done via pattern matching rather than explicit runtime
   checks so your strategies will only fire for relevant requests.
 
@@ -342,7 +346,7 @@ defmodule Ueberauth do
     route_key = {normalize_route_path(route_path), conn.method}
 
     case List.keyfind(routes, route_key, 0) do
-      {_, route_mfa} -> run(conn, route_mfa)
+      {_, route_mfa} -> run_route(conn, route_mfa)
       _ -> conn
     end
   end
@@ -426,6 +430,23 @@ defmodule Ueberauth do
 
     run(conn, {provider, :run_callback, to_options})
   end
+
+  # The plug can be in both a router pipeline and a controller. OAuth codes are
+  # single-use, so running the callback phase again for the same request would
+  # add a failure next to the successful auth.
+  defp run_route(conn, {module, :run_callback, options} = route_mfa) do
+    callback = {options.strategy_name, module}
+
+    if conn.private[:ueberauth_callback_run] == callback do
+      conn
+    else
+      conn
+      |> Plug.Conn.put_private(:ueberauth_callback_run, callback)
+      |> run(route_mfa)
+    end
+  end
+
+  defp run_route(conn, route_mfa), do: run(conn, route_mfa)
 
   defp run(conn, {module, :run_request, options}) do
     route_base_path = Enum.map_join(conn.script_name, &"/#{&1}")
