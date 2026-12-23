@@ -489,6 +489,19 @@ defmodule UeberauthTest do
     assert conn.resp_cookies[@state_cookie].path == "/auth/simple-provider"
   end
 
+  test "runs the callback phase once when the plug is called twice" do
+    options = Ueberauth.init()
+
+    conn =
+      :get
+      |> conn("/auth/single_use_code/callback")
+      |> Ueberauth.call(options)
+      |> Ueberauth.call(options)
+
+    assert conn.assigns.ueberauth_auth.uid == "single-use-uid"
+    refute Map.has_key?(conn.assigns, :ueberauth_failure)
+  end
+
   test "run_callback keeps an auth that the strategy already assigned" do
     auth = %Ueberauth.Auth{uid: "preassigned", provider: :preassigned}
 
