@@ -3,7 +3,7 @@ defmodule UeberauthTwitter.Mixfile do
 
   @source_url "https://github.com/ueberauth/ueberauth"
   @source_path "strategies/ueberauth_twitter"
-  @version "0.4.2"
+  @version "0.4.3"
 
   def project do
     [
